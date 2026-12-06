@@ -1,0 +1,186 @@
+{
+  "state_dominance": [
+    {
+      "suite": "NAT. PLAN Trip N=8",
+      "n": 40,
+      "opt_nodom_pct": 100.0,
+      "opt_dom_pct": 100.0,
+      "delta_opt_ci": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tok_nodom": 2724.0,
+      "tok_dom": 2520.0,
+      "tokens_saved_ci": [
+        204.0,
+        45.0,
+        444.0
+      ],
+      "pct_tokens_saved": 7.49,
+      "avg_dom_fathomed": 5.3
+    },
+    {
+      "suite": "NAT. PLAN Trip N=10",
+      "n": 30,
+      "opt_nodom_pct": 86.67,
+      "opt_dom_pct": 86.67,
+      "delta_opt_ci": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tok_nodom": 6456.0,
+      "tok_dom": 6080.0,
+      "tokens_saved_ci": [
+        376.0,
+        148.0,
+        672.0
+      ],
+      "pct_tokens_saved": 5.82,
+      "avg_dom_fathomed": 17.9
+    },
+    {
+      "suite": "NAT. PLAN Meet N=9",
+      "n": 30,
+      "opt_nodom_pct": 100.0,
+      "opt_dom_pct": 100.0,
+      "delta_opt_ci": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tok_nodom": 3112.0,
+      "tok_dom": 2896.0,
+      "tokens_saved_ci": [
+        216.0,
+        32.0,
+        424.0
+      ],
+      "pct_tokens_saved": 6.94,
+      "avg_dom_fathomed": 22.9
+    },
+    {
+      "suite": "Cost PlanBench BW-5",
+      "n": 30,
+      "opt_nodom_pct": 100.0,
+      "opt_dom_pct": 100.0,
+      "delta_opt_ci": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tok_nodom": 600.0,
+      "tok_dom": 588.0,
+      "tokens_saved_ci": [
+        12.0,
+        0.0,
+        36.0
+      ],
+      "pct_tokens_saved": 2.0,
+      "avg_dom_fathomed": 1.47
+    }
+  ],
+  "solver_scaling": [
+    {
+      "num_tasks": 10,
+      "num_machines": 4,
+      "num_vars": 40,
+      "target_depth": 6,
+      "avg_lp_ms": 0.028,
+      "lin_calls": 5.7,
+      "lin_ms_per_fathom_node": 0.28,
+      "lin_ovh_31tps_pct": 0.03,
+      "lin_ovh_200tps_pct": 0.22,
+      "qx_calls": 5.3,
+      "qx_ms_per_fathom_node": 0.25,
+      "qx_ovh_31tps_pct": 0.03,
+      "qx_ovh_200tps_pct": 0.2,
+      "qxc_calls": 5.3,
+      "qxc_ms_per_fathom_node": 0.26,
+      "qxc_ovh_31tps_pct": 0.03,
+      "qxc_ovh_200tps_pct": 0.21,
+      "avg_core_size": 1.6
+    },
+    {
+      "num_tasks": 20,
+      "num_machines": 4,
+      "num_vars": 80,
+      "target_depth": 12,
+      "avg_lp_ms": 0.038,
+      "lin_calls": 11.8,
+      "lin_ms_per_fathom_node": 0.59,
+      "lin_ovh_31tps_pct": 0.07,
+      "lin_ovh_200tps_pct": 0.47,
+      "qx_calls": 9.9,
+      "qx_ms_per_fathom_node": 0.58,
+      "qx_ovh_31tps_pct": 0.07,
+      "qx_ovh_200tps_pct": 0.47,
+      "qxc_calls": 9.8,
+      "qxc_ms_per_fathom_node": 0.55,
+      "qxc_ovh_31tps_pct": 0.07,
+      "qxc_ovh_200tps_pct": 0.44,
+      "avg_core_size": 2.9
+    },
+    {
+      "num_tasks": 40,
+      "num_machines": 6,
+      "num_vars": 240,
+      "target_depth": 24,
+      "avg_lp_ms": 0.085,
+      "lin_calls": 24,
+      "lin_ms_per_fathom_node": 2.42,
+      "lin_ovh_31tps_pct": 0.3,
+      "lin_ovh_200tps_pct": 1.9,
+      "qx_calls": 19.7,
+      "qx_ms_per_fathom_node": 2.46,
+      "qx_ovh_31tps_pct": 0.3,
+      "qx_ovh_200tps_pct": 1.93,
+      "qxc_calls": 13.9,
+      "qxc_ms_per_fathom_node": 1.83,
+      "qxc_ovh_31tps_pct": 0.23,
+      "qxc_ovh_200tps_pct": 1.44,
+      "avg_core_size": 5.6
+    },
+    {
+      "num_tasks": 80,
+      "num_machines": 8,
+      "num_vars": 640,
+      "target_depth": 48,
+      "avg_lp_ms": 0.192,
+      "lin_calls": 48,
+      "lin_ms_per_fathom_node": 10.08,
+      "lin_ovh_31tps_pct": 1.23,
+      "lin_ovh_200tps_pct": 7.46,
+      "qx_calls": 34.1,
+      "qx_ms_per_fathom_node": 10.5,
+      "qx_ovh_31tps_pct": 1.29,
+      "qx_ovh_200tps_pct": 7.75,
+      "qxc_calls": 17,
+      "qxc_ms_per_fathom_node": 5.88,
+      "qxc_ovh_31tps_pct": 0.72,
+      "qxc_ovh_200tps_pct": 4.49,
+      "avg_core_size": 9.7
+    },
+    {
+      "num_tasks": 150,
+      "num_machines": 10,
+      "num_vars": 1500,
+      "target_depth": 90,
+      "avg_lp_ms": 0.401,
+      "lin_calls": 90,
+      "lin_ms_per_fathom_node": 39.32,
+      "lin_ovh_31tps_pct": 4.65,
+      "lin_ovh_200tps_pct": 23.93,
+      "qx_calls": 45.5,
+      "qx_ms_per_fathom_node": 31.48,
+      "qx_ovh_31tps_pct": 3.76,
+      "qx_ovh_200tps_pct": 20.12,
+      "qxc_calls": 17,
+      "qxc_ms_per_fathom_node": 14.3,
+      "qxc_ovh_31tps_pct": 1.74,
+      "qxc_ovh_200tps_pct": 10.27,
+      "avg_core_size": 11.7
+    }
+  ]
+}

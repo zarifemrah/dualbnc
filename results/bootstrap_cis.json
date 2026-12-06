@@ -1,0 +1,54 @@
+{
+  "P-SCO 10x4 (B=32k)": {
+    "n": 40,
+    "opt_gain_pct": [
+      77.5,
+      65.0,
+      90.0
+    ],
+    "tokens_saved": [
+      15912.0,
+      12768.0,
+      18825.0
+    ]
+  },
+  "NATURAL PLAN Trip N=8 (B=16k)": {
+    "n": 40,
+    "opt_gain_pct": [
+      5.0,
+      0.0,
+      12.5
+    ],
+    "tokens_saved": [
+      1422.0,
+      642.0,
+      2427.0
+    ]
+  },
+  "NATURAL PLAN Meeting N=9 (B=16k)": {
+    "n": 30,
+    "opt_gain_pct": [
+      56.67,
+      40.0,
+      73.33
+    ],
+    "tokens_saved": [
+      13184.0,
+      12148.0,
+      14040.0
+    ]
+  },
+  "Cost-Aware PlanBench BW-5 (B=16k)": {
+    "n": 30,
+    "opt_gain_pct": [
+      93.33,
+      83.33,
+      100.0
+    ],
+    "tokens_saved": [
+      15492.0,
+      15268.0,
+      15640.0
+    ]
+  }
+}

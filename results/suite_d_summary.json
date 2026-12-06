@@ -1,0 +1,141 @@
+{
+  "n_train": 80,
+  "n_cal": 100,
+  "n_test": 50,
+  "surrogate": "RidgeRegression(l2=2.0, 11 partial-state features)",
+  "q_95": 28.705,
+  "q_90": 23.692,
+  "simultaneous_prefix_coverage": {
+    "q_0 (Uncalibrated)": 0.72,
+    "alpha=0.10": 1.0,
+    "alpha=0.05": 1.0
+  },
+  "arms": [
+    {
+      "arm": "Feas-CDCL",
+      "opt_pct": 54.0,
+      "avg_gap_pct": 3.359,
+      "avg_toks": 16080.0,
+      "avg_nodes": 134.0,
+      "false_prune_pct": 0.0
+    },
+    {
+      "arm": "OLP-Proxy (q=0)",
+      "opt_pct": 80.0,
+      "avg_gap_pct": 0.678,
+      "avg_toks": 11318.4,
+      "avg_nodes": 94.3,
+      "false_prune_pct": 0.0
+    },
+    {
+      "arm": "DualBnC-ExactLP",
+      "opt_pct": 78.0,
+      "avg_gap_pct": 1.215,
+      "avg_toks": 12544.8,
+      "avg_nodes": 104.5,
+      "false_prune_pct": 0.0
+    },
+    {
+      "arm": "DualBnC-Conformal (a=0.10)",
+      "opt_pct": 74.0,
+      "avg_gap_pct": 1.042,
+      "avg_toks": 12496.8,
+      "avg_nodes": 104.1,
+      "false_prune_pct": 0.0
+    },
+    {
+      "arm": "DualBnC-Conformal (a=0.05)",
+      "opt_pct": 76.0,
+      "avg_gap_pct": 1.229,
+      "avg_toks": 12516.0,
+      "avg_nodes": 104.3,
+      "false_prune_pct": 0.0
+    },
+    {
+      "arm": "Classical-BnC (Infra-Only)",
+      "opt_pct": 0.0,
+      "avg_gap_pct": 47.201,
+      "avg_toks": 0.0,
+      "avg_nodes": 1.0,
+      "false_prune_pct": 0.0
+    },
+    {
+      "arm": "Classical-BnC (Leaf-Rubric)",
+      "opt_pct": 76.0,
+      "avg_gap_pct": 1.296,
+      "avg_toks": 0.0,
+      "avg_nodes": 104.5,
+      "false_prune_pct": 0.0
+    }
+  ],
+  "paired_bootstrap_cis": {
+    "Conf10_vs_Feas-CDCL": {
+      "delta_opt_ci": [
+        20.0,
+        0.0,
+        38.0
+      ],
+      "gap_reduction_ci": [
+        2.32,
+        0.67,
+        4.19
+      ],
+      "tokens_saved_ci": [
+        3583.2,
+        2448.0,
+        4761.6
+      ]
+    },
+    "Conf10_vs_DualBnC-ExactLP": {
+      "delta_opt_ci": [
+        -4.0,
+        -10.0,
+        0.0
+      ],
+      "gap_reduction_ci": [
+        0.17,
+        -0.19,
+        0.75
+      ],
+      "tokens_saved_ci": [
+        48.0,
+        7.2,
+        105.6
+      ]
+    },
+    "Conf10_vs_Classical-BnC (Infra-Only)": {
+      "delta_opt_ci": [
+        74.0,
+        62.0,
+        86.0
+      ],
+      "gap_reduction_ci": [
+        46.16,
+        39.87,
+        52.71
+      ],
+      "tokens_saved_ci": [
+        -12496.8,
+        -13632.0,
+        -11318.4
+      ]
+    },
+    "Conf10_vs_Classical-BnC (Leaf-Rubric)": {
+      "delta_opt_ci": [
+        -2.0,
+        -10.0,
+        4.0
+      ],
+      "gap_reduction_ci": [
+        0.25,
+        -0.14,
+        0.86
+      ],
+      "tokens_saved_ci": [
+        -12496.8,
+        -13632.0,
+        -11318.4
+      ]
+    }
+  }
+}

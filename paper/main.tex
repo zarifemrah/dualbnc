@@ -1,0 +1,600 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{natbib}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{microtype}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\newtheorem{remark}{Remark}
+
+\title{\textbf{DualBnC: Dual-Bounded Branch-and-Cut Over LLM Reasoning}}
+
+\author{
+  Emrah Zarifoglu\\
+  Independent Research in Operations Research and Artificial Intelligence\\
+  \small Code: \url{https://github.com/zarifemrah/dualbnc} \quad|\quad Companion Overview: \url{https://opentheorie.org}
+}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Test-time compute scaling for Large Language Model (LLM) reasoning has evolved from parallel sampling (\texttt{Best-of-N}) to tree search (\texttt{ToT}, \texttt{MCTS}), heuristic Branch-and-Bound (\texttt{OLP}), and conflict-driven backjumping (\texttt{CORE}, \texttt{SemCDCL}). Yet a fundamental algorithmic gap remains: learned Process Reward Models (PRMs) lack mathematical admissibility and risk falsely pruning true optima, while SAT-inspired CDCL search addresses only \emph{feasibility} and wastes vast token budgets enumerating valid-but-suboptimal completions. Conversely, static Text-to-MILP compilation cannot express non-symbolic natural-language policy rubrics or progressive semantic trade-offs. We introduce \textbf{\texttt{DualBnC}} (\emph{Dual-Bounded Branch-and-Cut}), a Mixed-Integer Programming (MIP)-native test-time search architecture that couples an autoregressive LLM semantic decision proposer with an exact admissible dual-bounding and cut-generation engine (\texttt{HiGHS}) and a split-conformal hybrid residual oracle. At every partial search node, a fast relaxation computes a provably admissible lower bound $\underline{z}(v) = g(v) + \underline{h}(v)$, tracks certified anytime optimality gaps $\Delta_t$, and enforces five sound pruning mechanisms: \textbf{Type~I Feasibility Cuts}, \textbf{Type~IIa Bound-Core Optimality Cuts}, \textbf{Type~IIb Weak-Duality Linear Benders Cuts}, \textbf{Reduced-Cost Variable Fixings}, and \textbf{Residual-Equivalence State-Dominance Cuts}. We formally establish $\epsilon$-soundness and zero optimality loss (Theorem~\ref{thm:sound}), general weak-duality linear Benders cuts (Proposition~\ref{prop:benders}), split-conformal simultaneous-prefix PAC admissibility for non-symbolic semantic costs (Theorem~\ref{thm:conformal}), an explicit non-monotonicity remark and constrained exponential $\Omega((b-1)^{D-k})$ vs.\ $O(D b^k)$ node-expansion separation over feasibility-only CDCL (Theorem~\ref{thm:sep}), and wall-clock/anytime-gap characterizations (Propositions~\ref{prop:breakeven}--\ref{prop:anytime}). Across five benchmark suites---including official Google \texttt{NATURAL PLAN} (Trip and Meeting Planning), Cost-Aware \texttt{PlanBench}, \texttt{P-SCO}, and a new non-symbolic hybrid prose-policy benchmark (\texttt{HybridNLAlloc})---we evaluate both live local LLMs (\texttt{Qwen3.5-9B-4bit}, \texttt{gemma-3-12b-it-4bit}; $n=48$ instances per model, $96$ total) alongside iterative self-debugging Text-to-MILP and zero-token classical Branch-and-Cut baselines, as well as controlled synthetic-proposer scaling studies. In live Apple Silicon evaluations ($B=800$ tokens), \texttt{DualBnC-Full} raises aggregate exact optimality from $27.1\%$ to $75.0\%$ ($+47.9\%$ $[+31.2, +62.5]$) on \texttt{Qwen3.5-9B-4bit} and from $39.6\%$ to $70.8\%$ ($+31.2\%$ $[+14.6, +47.9]$) on \texttt{gemma-3-12b-it-4bit} while outperforming \texttt{DualBnC-Bounds} by $+10.4\%$--$+12.5\%$ (95\% CIs strictly positive) at $0.01\%$--$0.07\%$ solver wall-clock overhead. Under controlled synthetic-proposer scaling, \texttt{DualBnC} achieves up to $100.0\%$ certified optimality with $0\%$ false pruning on exact suites, reduces simulated token expenditure by up to $27.3\times$ over \texttt{Feas-CDCL}, achieves $1.00$ empirical simultaneous-prefix coverage with a learned Ridge surrogate on \texttt{HybridNLAlloc} (vs.\ $0.72$ uncalibrated and $47.2\%$ optimality gap for policy-blind infra-only MIP), and scales under active fathoming to 1,500-variable LPs with $0.03\%$--$1.7\%$ solver overhead at $31\text{ tok/s}$ ($0.2\%$--$10.3\%$ at $200\text{ tok/s}$) using call-capped divide-and-conquer \texttt{QuickXplain}.
+\end{abstract}
+
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Scaling test-time compute has emerged as a primary lever for improving Large Language Model (LLM) reasoning and multi-step planning \citep{yao2023tot,hao2023rap,zhou2024lats}. However, when applied to constrained optimization and resource-aware planning problems, existing test-time search paradigms exhibit three structural limitations:
+\begin{enumerate}
+  \item \textbf{Heuristic PRMs and \texttt{OLP} lack mathematical admissibility:} Learned Process Reward Models \citep{lightman2024verify} and budgeted heuristic Branch-and-Bound \citep{chen2025olp} estimate residual utility without formal lower-bound guarantees. Overestimation silently discards globally optimal trajectories (false pruning), whereas underestimation fails to fathom expensive subtrees.
+  \item \textbf{CDCL-inspired LLM search (\texttt{CORE}, \texttt{SemCDCL}) solves feasibility, not optimization:} Recent verifier-guided backjumping methods \citep{song2026core,song2026semcdcl} extract minimal conflict nogoods when a partial trajectory violates a constraint. Once a trajectory is \emph{feasible}, however, feasibility-only CDCL has zero mechanism to fathom strictly suboptimal regions.
+  \item \textbf{Static Text-to-MILP compilation is brittle on non-symbolic semantic policies:} Automated modeling agents such as \texttt{OptiMUS} \citep{ahmaditeshnizi2024optimus} and \texttt{ORLM} \citep{huang2024orlm} excel when every objective term and constraint can be transcribed upfront into algebraic equations. When problems involve unstructured natural-language compliance rubrics, progressive observations, or non-symbolic quality penalties, static upfront compilation either omits unquantified rules or fails code-verification loops.
+\end{enumerate}
+
+\paragraph{What Is the LLM Doing? Separating Symbolic vs.\ Hybrid Regimes.}
+A natural Operations Research (OR) critique asks: \emph{if a problem admits an exact LP relaxation and a deterministic validator, why invoke an LLM at all rather than running classical Branch-and-Bound or Logic-Based Benders Decomposition (LBBD)?} We answer this question explicitly and transparently by separating two regimes in our experiments:
+\begin{itemize}
+  \item \textbf{Regime 1 (Symbolic-Validator Planning Suites):} On standard combinatorial LLM benchmarks (\texttt{P-SCO}, \texttt{NATURAL PLAN}, Cost-Aware \texttt{PlanBench}), we include zero-token classical Branch-and-Cut (\texttt{Classical-BnC}) baselines using our exact same \texttt{HiGHS} dual engine and cut store. On fully symbolic instances, pure classical MIP/B\&B is strictly faster in wall-clock time; here, the scientific question is (i) how MIP-native bounding and cutting improve \emph{LLM test-time search} over \texttt{ToT}, \texttt{OLP}, and \texttt{Feas-CDCL}, and (ii) whether an LLM proposer reading opaque-to-LP natural-language policies reduces search-tree violations relative to policy-blind classical branching.
+  \item \textbf{Regime 2 (Non-Symbolic Hybrid Optimization, Suite~D):} When total cost combines hard quantitative capacities (bounded by \texttt{HiGHS}) with non-symbolic natural-language compliance and risk rubrics whose penalties are only described in prose, neither a policy-blind classical LP nor a static Text-to-MILP compiler can evaluate the full objective alone. Here, the LLM proposer interprets prose policies while our split-conformal hybrid oracle (Theorem~\ref{thm:conformal}) safely bounds the neural/surrogate semantic residual with distribution-free $(1-\alpha)$ coverage.
+\end{itemize}
+
+\paragraph{Contributions.}
+We bring 70 years of Mixed-Integer Programming search theory \citep{land1960bnb,benders1962partitioning,nemhauser1988integer,hooker2003lbbd} into LLM test-time reasoning:
+\begin{enumerate}
+  \item \textbf{MIP-Native Test-Time Branch-and-Cut (\S\ref{sec:method}):} A complete search architecture (Algorithms~\ref{alg:dualbnc}--\ref{alg:mincore}) uniting admissible LP/conformal dual bounds, Type~I feasibility cuts, Type~IIa deletion-minimized optimality cores, Type~IIb weak-duality linear Benders cuts, reduced-cost variable fixing, residual-equivalence state-dominance cuts, Diving-then-Best-Bound scheduling, and instance-level prefix KV-cache reuse.
+  \item \textbf{Rigorous Formal Theory (\S\ref{sec:theory}, Appendix~\ref{app:proofs}):} Complete statements of Assumptions~(A1)--(A6) and full proofs of $\epsilon$-soundness and zero optimality loss (Theorem~\ref{thm:sound}), general weak-duality linear Benders cuts (Proposition~\ref{prop:benders} and Corollary~\ref{cor:gap}), conformal simultaneous-prefix PAC admissibility (Theorem~\ref{thm:conformal}), cut-free pointwise dominance alongside an explicit CDCL non-monotonicity counterexample (Proposition~\ref{prop:cutfree} and Remark~\ref{rem:nonmono}), constrained exponential node separation over \texttt{Feas-CDCL} (Theorem~\ref{thm:sep}), and wall-clock/anytime-gap characterizations (Propositions~\ref{prop:breakeven}--\ref{prop:anytime}).
+  \item \textbf{Transparent Empirical Validation (\S\ref{sec:benchmarks}--\ref{sec:exp}):} Live Apple Silicon evaluations across two open-weight model families (\texttt{Qwen3.5-9B-4bit}, \texttt{gemma-3-12b-it-4bit}) including iterative self-debugging Text-to-MILP, Prompt-Cut Injection, and KV-cache ablations; end-to-end conformal hybrid validation on Suite~D ($n_{\text{cal}}=100, n_{\text{test}}=50$); controlled synthetic-proposer scaling studies across five suites with zero-token \texttt{Classical-BnC} baselines and paired bootstrap 95\% confidence intervals; and LP solver scaling up to 1,500 variables.
+\end{enumerate}
+
+% ==============================================================================
+\section{Related Work and Positioning}
+\label{sec:related}
+
+\paragraph{Classical MIP Branch-and-Cut, Benders Decomposition, and LBBD.}
+Exact tree search over discrete variables originates with \citet{land1960bnb} and mature Branch-and-Cut theory \citep{nemhauser1988integer}, which combines linear programming (LP) dual relaxations, reduced-cost variable fixing, and cutting planes within a global best-bound or diving-best-bound frontier. \citet{benders1962partitioning} decomposed coupled master--subproblem programs via linear dual cuts; \citet{hooker2003lbbd} and \citet{hooker2007lbbd} generalized this to Logic-Based Benders Decomposition (LBBD), where an inference dual extracts symbolic nogood or optimality cuts from non-LP subproblems. \texttt{DualBnC} instantiates LBBD in reverse for autoregressive agents: the LLM proposes the master semantic sequence, while a fast dual-simplex engine (\texttt{HiGHS} \citep{huangfu2018highs}) generates exact bounds and both logical (Type~I/IIa) and linear weak-duality (Type~IIb) cuts.
+
+\paragraph{Automated Planning, Operator-Counting Heuristics, and Conflict Minimization.}
+In cost-optimal classical planning, \citet{bonet2013stateeq} and \citet{pommerening2014operator} unified landmark, state-equation, and delete-relaxation bounds into admissible \emph{operator-counting LPs}. Our Suite~C oracle directly adapts operator-counting landmark constraints into an online dual-bounding oracle for LLM search. To generalize failed partial assignments across branches, \texttt{DualBnC} employs deletion-based minimal unsatisfiable/bound-core extraction inspired by \texttt{QuickXplain} \citep{junker2004quickxplain}.
+
+\paragraph{LLM Test-Time Search, PRMs, and Neuro-Symbolic Planning.}
+Deliberate LLM search began with Tree of Thoughts (\texttt{ToT}) \citep{yao2023tot}, Reasoning via Planning (\texttt{RAP}) \citep{hao2023rap}, and Language Agent Tree Search (\texttt{LATS}) \citep{zhou2024lats}, which rely on uncalibrated LLM self-evaluation or MCTS rollouts. Process Reward Models \citep{lightman2024verify} and budgeted heuristic Branch-and-Bound (\texttt{OLP} \citep{chen2025olp}) improve step-level pruning but lack formal admissibility guarantees, risking false pruning of optimal trajectories. Offline compression methods such as \texttt{Prune-on-Logic} \citep{zhao2025pruneonlogic} distill traces post hoc rather than preventing wasted generation online. Closest to our work, \texttt{CORE} \citep{song2026core} and \texttt{SemCDCL} \citep{song2026semcdcl} bring SAT-style CDCL conflict cores and backjumping into verifier-guided LLM search, while \citet{zhang2025costaware} systematically studied cost-awareness in LLM tree search on \texttt{PlanBench} \citep{valmeekam2023planbench}. \texttt{DualBnC} strictly generalizes feasibility-only CDCL by adding admissible dual lower bounds, Type~II optimality/Benders cuts, reduced-cost fixing, and residual-equivalence dominance cuts. On planning benchmarks such as \texttt{NATURAL PLAN} \citep{zheng2024naturalplan} and \texttt{TravelPlanner} \citep{xie2024travelplanner}, neuro-symbolic translation (\texttt{LLM+P} \citep{liu2023llmp}) compiles natural language into PDDL upfront; \texttt{DualBnC} instead couples incremental semantic proposal with online dual bounds.
+
+\paragraph{LLM-for-OR and Conformal Prediction.}
+Automated optimization modeling frameworks such as \texttt{OptiMUS} \citep{ahmaditeshnizi2024optimus} and \texttt{ORLM} \citep{huang2024orlm} translate natural-language problem statements into solver code with iterative execution debugging. While effective for fully algebraic specifications, static compilation cannot encode unquantified prose rubrics. To handle non-symbolic semantic residuals with finite-sample guarantees, we leverage distribution-free split-conformal prediction \citep{vovk2005conformal,lei2018conformal} calibrated on instance-level maximum prefix overestimation. Table~\ref{tab:positioning} summarizes this landscape.
+
+\begin{table}[t]
+\centering
+\caption{Positioning of \texttt{DualBnC} against existing test-time search and optimization-modeling paradigms.}
+\label{tab:positioning}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Method} & \textbf{Admissible Dual} & \textbf{Incumbent Pruning} & \textbf{Feas.\ Cuts} & \textbf{Opt./Benders Cuts} & \textbf{Hybrid Sem.+Quant.} \\
+\midrule
+Best-of-$N$ / ToT / RAP / LATS & No & No & No & No & Prompt-only \\
+Prune-on-Logic \citep{zhao2025pruneonlogic} & No (offline) & No & No & No & CoT distillation \\
+OLP \citep{chen2025olp} & No (PRM est.) & Heuristic & No & No & Multi-hop QA \\
+CORE / SemCDCL \citep{song2026core,song2026semcdcl} & No (feas.\ only) & No & Yes & No & Logic / CSP \\
+Iterative Text-to-MILP \citep{ahmaditeshnizi2024optimus} & Static solver & Static solver & Static & Static & Fails on prose rubrics \\
+\textbf{\texttt{DualBnC} (Ours)} & \textbf{Yes (LP / Conf.)} & \textbf{Yes (exact $\Delta_t$)} & \textbf{Yes} & \textbf{Yes (+RC/Dom.)} & \textbf{Yes (Master+Dual)} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ==============================================================================
+\section{Methodology: Dual-Bounded Branch-and-Cut (\texttt{DualBnC})}
+\label{sec:method}
+
+\subsection{Hybrid Semantic-Combinatorial Problem Formulation}
+We consider finite-horizon optimization problems requiring both semantic judgment (via an LLM $\pi_\theta$) and quantitative resource optimization:
+\begin{equation}
+  \min_{x \in \mathcal{X},\, y \in \mathcal{R}(x)} \; f(x, y) \;=\; \sum_{j=1}^{|x|} c_{\text{step}}(x_j \mid x_{<j}) + c_{\text{res}}(x, y)
+  \quad \text{s.t.} \quad \Psi_{\text{sem}}(x) = 1,
+  \label{eq:prob}
+\end{equation}
+where $x = (d_1, \dots, d_D)$ is a finite master decision sequence proposed incrementally by $\pi_\theta$, $\Psi_{\text{sem}}(x) \in \{0,1\}$ captures semantic/natural-language compatibility rules (which may be checked by a deterministic validator or an external rubric), and $\mathcal{R}(x) := \{y \in \mathcal{Y}_0 : A(x)y \le b - D(x)\}$ defines quantitative capacity, routing, or scheduling constraints.
+
+Let $\mathcal{F} := \{(x, y) : x \in \mathcal{X},\, \Psi_{\text{sem}}(x) = 1,\, y \in \mathcal{R}(x)\}$ denote the feasible set and $z^* := \inf_{(x,y)\in\mathcal{F}} f(x, y)$ (with $z^* = +\infty$ if $\mathcal{F} = \emptyset$). For any partial decision prefix $P_v = (d_1, \dots, d_m)$ at search node $v$, we define:
+\begin{itemize}
+  \item Realized prefix cost: $g(P_v) := \sum_{j=1}^m c_{\text{step}}(d_j \mid P_{v,<j})$.
+  \item Valid completion set: $\mathcal{E}(P_v) := \{(x_{\text{ext}}, y) : (P_v \oplus x_{\text{ext}}, y) \in \mathcal{F}\}$.
+  \item Exact optimal residual cost: $h^*(P_v) := \inf_{(x_{\text{ext}}, y) \in \mathcal{E}(P_v)} [f(P_v \oplus x_{\text{ext}}, y) - g(P_v)]$ ($+\infty$ if $\mathcal{E}(P_v)=\emptyset$).
+  \item Exact subtree optimum: $z^*(P_v) := g(P_v) + h^*(P_v)$.
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_architecture.png}
+  \caption{Overview of \texttt{DualBnC}: a MIP node scheduler, indexed pre-LLM cut filter, autoregressive LLM proposer with instance-prefix KV reuse, and exact \texttt{HiGHS} LP / Conformal dual-bounding and cut-generation engine.}
+  \label{fig:arch}
+\end{figure}
+
+\subsection{Admissible Dual Bounding and Five Cross-Branch Cut Families}
+At iteration $t$, \texttt{DualBnC} maintains an open frontier $\mathcal{Q}_t$, best feasible incumbent $(z^{\text{inc}}_t, x^{\text{inc}}_t)$, persistent cut store $\mathcal{K}_t$, and global dual lower bound $z^{\text{LB}}_t := \min\big(\min_{u \in \mathcal{Q}_t} \underline{z}(u),\, z^{\text{inc}}_t\big)$ (valid whenever no branching truncation has occurred). The certified relative optimality gap is defined as
+\begin{equation}
+  \Delta_t \;:=\;
+  \begin{cases}
+    \dfrac{z^{\text{inc}}_t - z^{\text{LB}}_t}{\max(|z^{\text{inc}}_t|, \eta)}, & \text{if } z^{\text{inc}}_t < +\infty \text{ and } z^{\text{LB}}_t > -\infty,\\[8pt]
+    +\infty, & \text{otherwise},
+  \end{cases}
+  \label{eq:gap}
+\end{equation}
+with numerical safeguard $\eta = 10^{-9}$. At each partial state $P_v$, a fast dual oracle (\texttt{HiGHS} LP relaxation or calibrated conformal hybrid oracle) returns $\underline{z}(v) = g(P_v) + \underline{h}(P_v) \le z^*(P_v)$. Beyond standard $\epsilon$-bound fathoming ($\underline{z}(v) \ge z^{\text{inc}}_t - \epsilon$, default $\epsilon = 10^{-6}$), \texttt{DualBnC} enforces five sound pruning mechanisms:
+
+\begin{enumerate}
+  \item \textbf{Type~I Feasibility Cuts ($\mathcal{K}^{\text{feas}}_t$):} Minimal infeasible decision cores $C_{\text{feas}} \subseteq \text{set}(P_v)$ from semantic validators or deletion-minimized LP infeasibility (Algorithm~\ref{alg:mincore}), globally blocking any state with $C_{\text{feas}} \subseteq \text{set}(P')$.
+  \item \textbf{Type~IIa Bound-Core Optimality Cuts ($\mathcal{K}^{\text{opt}}_t$):} Whenever $\underline{z}(v) \ge z^{\text{inc}}_t - \epsilon$, deletion minimization extracts a minimal subset $C_{\text{opt}} \subseteq \text{set}(P_v)$ with certified relaxed bound $\tau = \underline{z}_{\text{rel}}(C_{\text{opt}}) \ge z^{\text{inc}}_t - \epsilon$. Storing $(C_{\text{opt}}, \tau)$ preserves monotonic validity as $z^{\text{inc}}_t$ strictly decreases.
+  \item \textbf{Type~IIb Weak-Duality Linear Benders Cuts ($\mathcal{K}^{\text{benders}}_t$):} From any non-positive LP dual multiplier vector $\beta \le 0$ on quantitative resource constraints, weak duality yields a globally valid linear lower-bounding functional $\Phi(P'; \beta)$ (Proposition~\ref{prop:benders}) evaluated in $O(|P'|)$ arithmetic with zero LP solves.
+  \item \textbf{Reduced-Cost Variable Fixing:} Any unfixed binary decision $d$ at its lower bound ($w_d = 0$) with LP reduced cost $\bar{c}_d > 0$ satisfying $\underline{z}(v) + \bar{c}_d \ge z^{\text{inc}}_t - \epsilon$ is added to $v$'s subtree exclusion set $F_v$ before calling the LLM.
+  \item \textbf{State-Dominance / Transposition Cuts:} When a problem exposes a residual-equivalence signature $\sigma(P_v)$ (e.g., $(\text{visited\_set}, \text{last\_city})$ in Trip Planning, or $(\text{canonical\_config}, \text{depth})$ in horizon-bounded Blocksworld), a transposition table records the minimum realized prefix cost $g_{\min}(\sigma)$ seen among semantically valid generated states. At generation time, any new state $P_2$ with $g(P_2) \ge g_{\min}(\sigma(P_2))$ is fathomed immediately (breaking equal-cost ties strictly by creation order); at pop time, any node with $g(P_v) > g_{\min}(\sigma(P_v))$ is fathomed.
+\end{enumerate}
+
+\subsection{Indexed Cut Filtering, Scheduling, and Prefix KV-Cache Reuse}
+\paragraph{Cut-Store Indexing and Lookup Complexity.}
+Type~I and Type~IIa cuts are stored in inverted indices mapping each decision ID $d$ to the list of cuts containing $d$. Testing whether extending $P_v$ by candidate $d$ triggers any active cut runs in $O\big(\text{deg}(d)\cdot \bar{s} + |\mathcal{K}^{\text{benders}}_t|\cdot |P_v|\big)$ time, where $\text{deg}(d)$ is the number of Type~I/IIa cuts containing $d$ and $\bar{s}$ is their mean core cardinality. Active cuts operate at two levels: (i) \textbf{Hard Pre-LLM Filtering} removes cut and reduced-cost-fixed candidates before invoking $\pi_\theta$ (skipping the LLM call at 0 tokens whenever $|\mathcal{A}_{\text{filt}}| = 1$), and (ii) \textbf{Top-$K$ Prompt Cut Injection} appends up to $K_{\text{cut}} = 5$ active one-step-away cuts ranked by historical hit count into the node prompt.
+
+\paragraph{Diving-then-Best-Bound Scheduling and Beam-Truncation Guard.}
+Algorithm~\ref{alg:dualbnc} details the full search loop. The frontier maintains both a LIFO dive stack $\mathcal{S}$ and a min-heap $\mathcal{H}$ keyed by $(\underline{z}(v), -\log p(v), \text{id}(v))$. Before the first feasible incumbent is found ($z^{\text{inc}} = +\infty$), \texttt{DualBnC} dives depth-first to activate Type~II cuts rapidly; thereafter it alternates $L_{\text{dive}} = 3$ dive pops with one best-bound pop from $\mathcal{H}$ to raise $z^{\text{LB}}_t$. Crucially, if the proposer ever truncates the candidate set ($|\text{proposals}| < |\mathcal{A}_{\text{filt}}|$), the engine sets $\text{truncated} \leftarrow \mathrm{true}$ and refuses to certify global optimality ($\Delta_T$ is not collapsed to $0$).
+
+\paragraph{Instance-Level Prefix KV-Cache Reuse.}
+On Apple Silicon (\texttt{mlx-lm}), \texttt{MLXDecisionProposer} prefills the shared system instructions and instance specification once per problem instance, deep-clones the resulting KV/DeltaNet prompt cache per node expansion, and decodes only the short node-state suffix, eliminating redundant prompt prefill across the search tree.
+
+\begin{algorithm}[!htbp]
+\caption{\texttt{DualBnC}: Dual-Bounded Branch-and-Cut Over LLM Reasoning}
+\label{alg:dualbnc}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Problem $\mathcal{P}$, Dual Oracle $\mathcal{O}$, Proposer $\pi_\theta$, token budget $B$, beam width $k$, tolerance $\epsilon \ge 0$, dive length $L_{\text{dive}}$
+\Ensure Best solution $(z^{\text{inc}}, x^{\text{inc}})$, global bound $z^{\text{LB}}$, certified flag $\mathrm{cert}$
+\State Prefill shared instance prompt KV-cache in $\pi_\theta$; set $z^{\text{inc}} \leftarrow +\infty$, $\mathcal{K} \leftarrow \emptyset$, $\mathcal{I}_{\text{sig}} \leftarrow \emptyset$, $\text{toks} \leftarrow 0$, $\text{truncated} \leftarrow \mathrm{false}$, $c_{\text{dive}} \leftarrow 0$
+\State Evaluate root $v_0 = (P_\emptyset)$ via $\mathcal{O}.\text{bound}(P_\emptyset)$; if infeasible, return $(+\infty, \mathrm{None}, +\infty, \mathrm{true})$
+\State Push $v_0$ to open frontier $\mathcal{Q}$ (min-heap $\mathcal{H}$ and dive stack $\mathcal{S}$)
+\While{$\mathcal{Q} \neq \emptyset$}
+  \If{$z^{\text{inc}} = +\infty$ \textbf{or} $c_{\text{dive}} < L_{\text{dive}}$}
+    \State Pop $v$ from $\mathcal{S}$ (fallback to $\mathcal{H}$); increment $c_{\text{dive}}$ (reset to $0$ if $\mathcal{S}$ empty)
+  \Else
+    \State Pop $v$ from $\mathcal{H}$ (minimum $\underline{z}(v)$); set $c_{\text{dive}} \leftarrow 0$
+  \EndIf
+  \If{$\underline{z}(v) \ge z^{\text{inc}} - \epsilon$} \Comment{Re-check bound against latest incumbent}
+    \State Optionally extract Type~IIa cut via Algorithm~\ref{alg:mincore}; \textbf{continue}
+  \EndIf
+  \If{$\sigma(P_v) \in \mathcal{I}_{\text{sig}}$ \textbf{or} $\mathcal{K}.\text{strict\_dom}(\sigma(P_v), g(P_v))$ \textbf{or} $\mathcal{K}.\text{check\_state}(P_v, g(P_v), z^{\text{inc}})$} \textbf{continue} \EndIf
+  \If{$\mathcal{P}.\text{is\_complete}(P_v)$}
+    \State $(\text{feas}, z, C_{\text{leaf}}) \leftarrow \mathcal{P}.\text{evaluate}(P_v)$
+    \State \textbf{if} $\text{feas}$ \textbf{and} $z < z^{\text{inc}} - \epsilon$ \textbf{then} $(z^{\text{inc}}, x^{\text{inc}}) \leftarrow (z, P_v)$ \textbf{else if} $\neg \text{feas}$ \textbf{then} add Type~I cut $C_{\text{leaf}}$ to $\mathcal{K}$
+    \State \textbf{continue}
+  \EndIf
+  \State $\mathcal{A}_{\text{filt}} \leftarrow \{d \in \mathcal{P}.\text{candidates}(P_v) : d \notin F_v \land \neg \mathcal{K}.\text{is\_cut}(P_v, d, z^{\text{inc}})\}$
+  \If{$\mathcal{A}_{\text{filt}} = \emptyset$} \textbf{continue} \EndIf
+  \If{$|\mathcal{A}_{\text{filt}}| = 1$} \Comment{0-token forced single-candidate shortcut}
+    \State $\text{props} \leftarrow [(d_0, 0)]$, $\delta_{\text{tok}} \leftarrow 0$
+  \Else
+    \If{$\text{toks} \ge B$} Push $v$ back to $\mathcal{Q}$; \textbf{break} \EndIf
+    \State $\mathcal{R}_{\text{prompt}} \leftarrow \mathcal{K}.\text{top\_k\_rules}(P_v, z^{\text{inc}}, K_{\text{cut}})$
+    \State $(\text{props}, \delta_{\text{tok}}) \leftarrow \pi_\theta.\text{propose}(P_v, \mathcal{A}_{\text{filt}}, \mathcal{R}_{\text{prompt}}, z^{\text{inc}}, k)$; $\text{toks} \leftarrow \text{toks} + \delta_{\text{tok}}$
+  \EndIf
+  \If{$|\text{props}| < |\mathcal{A}_{\text{filt}}|$} $\text{truncated} \leftarrow \mathrm{true}$ \EndIf
+  \State $\mathcal{C}_{\text{surv}} \leftarrow \emptyset$
+  \For{$(d, \ell) \in \text{props}$}
+    \State $P' \leftarrow P_v \oplus d$; check $\Psi_{\text{sem}}(P')$ (on failure, add Type~I semantic core to $\mathcal{K}$; \textbf{continue})
+    \State \textbf{if} $\sigma(P') \in \mathcal{I}_{\text{sig}}$ \textbf{or} $\mathcal{K}.\text{check\_and\_register\_dom}(\sigma(P'), g(P'))$ \textbf{or} $\mathcal{K}.\text{check\_state}(P', g(P'), z^{\text{inc}})$ \textbf{then continue}
+    \State $\text{bres} \leftarrow \mathcal{O}.\text{bound}(P')$
+    \If{$\neg \text{bres.feasible}$}
+      \State $\mathcal{I}_{\text{sig}} \leftarrow \mathcal{I}_{\text{sig}} \cup \{\sigma(P')\}$; extract Type~I core (Algorithm~\ref{alg:mincore}) and add to $\mathcal{K}$; \textbf{continue}
+    \EndIf
+    \State $\underline{z}' \leftarrow \max(\underline{z}(v), \text{bres.lb})$
+    \If{$\underline{z}' \ge z^{\text{inc}} - \epsilon$}
+      \State Extract Type~IIa core (Algorithm~\ref{alg:mincore}) and Type~IIb Benders cut $\Phi(\cdot; \beta^*)$; add to $\mathcal{K}$; \textbf{continue}
+    \EndIf
+    \State $F' \leftarrow F_v \cup \{d' : \underline{z}' + \text{bres.rc}[d'] \ge z^{\text{inc}} - \epsilon\}$ \Comment{Reduced-cost variable fixing}
+    \State Append child $(P', \underline{z}', \log p(v)+\ell, F')$ to $\mathcal{C}_{\text{surv}}$
+  \EndFor
+  \State Sort $\mathcal{C}_{\text{surv}}$ descending by $(\underline{z}', -\log p')$ and push onto $\mathcal{H}$ and $\mathcal{S}$
+\EndWhile
+\State $\mathrm{cert} \leftarrow (\mathcal{Q} = \emptyset) \land (\neg \text{truncated})$; $z^{\text{LB}} \leftarrow z^{\text{inc}}$ if $\mathrm{cert}$ else ($\min(\min_{u\in\mathcal{Q}}\underline{z}(u), z^{\text{inc}})$ if $\neg \text{truncated}$ else $-\infty$)
+\State \Return $(z^{\text{inc}}, x^{\text{inc}}, z^{\text{LB}}, \mathrm{cert})$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[!htbp]
+\caption{Linear Deletion Minimization for Commutative Set-Factored Domains (Type~I / Type~IIa)}
+\label{alg:mincore}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Partial state $P_v$ (set-factored domain), Dual Oracle $\mathcal{O}$, mode $\in \{\mathrm{feas}, \mathrm{opt}\}$, incumbent $z^{\text{inc}}$, tolerance $\epsilon$
+\Ensure Minimal core $C \subseteq \text{set}(P_v)$ (and certified bound $\tau$ if $\mathrm{opt}$)
+\State $A \leftarrow \text{list}(P_v)$; $\tau \leftarrow \mathcal{O}.\text{bound}(P_v).\text{lb}$
+\State Order $O \leftarrow A$ sorted ascending by $c_{\text{step}}(d)$ if mode $=\mathrm{opt}$ else $A$
+\For{$d \in O$}
+  \If{mode $=\mathrm{opt}$ \textbf{and} $|A| \le 1$} \textbf{break} \EndIf
+  \State $\text{res} \leftarrow \mathcal{O}.\text{bound}(A \setminus \{d\})$ \Comment{Linear deletion: $\le |P_v|$ LP calls; \texttt{QuickXplain} uses $O(|C|\log(|P_v|/|C|))$}
+  \If{mode $=\mathrm{feas}$ \textbf{and} $\neg \text{res.feasible}$}
+    \State $A \leftarrow A \setminus \{d\}$
+  \ElsIf{mode $=\mathrm{opt}$ \textbf{and} ($\neg \text{res.feasible}$ \textbf{or} $\text{res.lb} \ge z^{\text{inc}} - \epsilon$)}
+    \State $A \leftarrow A \setminus \{d\}$; $\tau \leftarrow +\infty$ if $\neg \text{res.feasible}$ else $\text{res.lb}$
+  \EndIf
+\EndFor
+\State \Return $\text{set}(A)$ (and $\tau$ if mode $=\mathrm{opt}$)
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Domain Scope of Core Minimization and \texttt{QuickXplain}.}
+Arbitrary subset deletion $\mathcal{O}.\text{bound}(A \setminus \{d\})$ in Algorithm~\ref{alg:mincore} is well-defined on \emph{commutative / set-factored assignment domains} (\texttt{P-SCO} and \texttt{HybridNLAlloc}), where fixing any subset of task assignments yields a valid LP relaxation. On \emph{sequential state-transition domains} (\texttt{Trip}, \texttt{Meeting}, \texttt{Blocksworld}), deleting an intermediate move breaks prefix continuity; accordingly, those suites record full-prefix or validator-returned cores without arbitrary intermediate deletion. While Algorithm~\ref{alg:mincore} performs linear deletion ($O(|P_v|)$ LP calls), our oracle base class also implements Junker's divide-and-conquer \texttt{QuickXplain} \citep{junker2004quickxplain} ($O(|C| \log(|P_v|/|C|))$ calls, with an optional per-fathom LP call cap that safely returns a valid superset core), which we benchmark directly against linear deletion in Section~\ref{sec:exp_abl}.
+
+% ==============================================================================
+\section{Theoretical Guarantees}
+\label{sec:theory}
+
+We now state the exact assumptions matching our implementation and establish the formal properties of \texttt{DualBnC}. Complete proofs appear in Appendix~\ref{app:proofs}.
+
+\subsection{Core Assumptions}
+\begin{itemize}
+  \item[\textbf{(A1)}] \textbf{Dual Admissibility:} For every partial state $P_v$, $\underline{z}(P_v) \le z^*(P_v)$. In particular, if the oracle returns infeasible ($\underline{z}(P_v) = +\infty$), then $\mathcal{E}(P_v) = \emptyset$.
+  \item[\textbf{(A2)}] \textbf{Type~I Cut Soundness:} Every feasibility cut $C_{\text{feas}} \in \mathcal{K}^{\text{feas}}_t$ satisfies $C_{\text{feas}} \not\subseteq \text{set}(x)$ for all $(x,y) \in \mathcal{F}$.
+  \item[\textbf{(A3)}] \textbf{Type~IIa Cut Soundness:} Every optimality bound-core cut $(C_{\text{opt}}, \tau) \in \mathcal{K}^{\text{opt}}_t$ satisfies $\tau \le \inf_{(x,y)\in\mathcal{F},\, C_{\text{opt}} \subseteq \text{set}(x)} f(x, y)$.
+  \item[\textbf{(A4)}] \textbf{Type~IIb Benders Soundness:} Every linear Benders cut $\Phi(\cdot; \beta) \in \mathcal{K}^{\text{benders}}_t$ satisfies $\Phi(P'; \beta) \le f(P' \oplus x_{\text{ext}}, y)$ for every partial state $P'$ and every $(x_{\text{ext}}, y) \in \mathcal{E}(P')$.
+  \item[\textbf{(A5)}] \textbf{Reduced-Cost Validity:} At node $v$ with LP bound $\underline{z}(v)$ and non-basic reduced cost $\bar{c}_d \ge 0$ for an unfixed indicator $w_d = 0$, every $(x_{\text{ext}}, y) \in \mathcal{E}(P_v)$ with $d \in x_{\text{ext}}$ satisfies $f(P_v \oplus x_{\text{ext}}, y) \ge \underline{z}(v) + \bar{c}_d$.
+  \item[\textbf{(A6)}] \textbf{Residual-Equivalence Signature:} Whenever a domain defines a state signature $\sigma(P_v)$, $\sigma(P_1) = \sigma(P_2) \implies \mathcal{E}(P_1) = \mathcal{E}(P_2)$ and $h^*(P_1) = h^*(P_2)$. (For horizon-bounded problems with maximum depth $D_{\max}$, $\sigma(P_v)$ must include $\text{depth}(P_v)$.)
+\end{itemize}
+
+\subsection{Main Theoretical Results}
+
+\begin{theorem}[$\epsilon$-Soundness and Zero Optimality Loss]
+\label{thm:sound}
+Under Assumptions~(A1)--(A6), complete branching width ($k \ge |\mathcal{A}_{\text{filt}}(v)|$ at every expanded node), and fathoming tolerance $\epsilon \ge 0$ with exact generation-time dominance comparison ($g_{\min}(\sigma) \le g(P_v)$ breaking ties strictly by node creation index), \texttt{DualBnC} maintains the loop invariant that at every iteration $t$, either $z^{\text{inc}}_t \le z^* + \epsilon$ or there exists an open node $u \in \mathcal{Q}_t$ that is an ancestor of some globally optimal solution $(x^*, y^*) \in \mathcal{F}^*$. Upon termination with $\mathcal{Q}_T = \emptyset$, $z^{\text{inc}}_T \le z^* + \epsilon$. In particular, when $\epsilon = 0$ (or $\epsilon < \Delta_{\text{int}}$, the minimum positive gap between distinct objective values), $z^{\text{inc}}_T = z^*$ with zero optimality loss.
+\end{theorem}
+
+\begin{proposition}[General Weak-Duality Linear Benders Cut]
+\label{prop:benders}
+Suppose the quantitative residual relaxation of \eqref{eq:prob} at partial state $P'$ takes the linear form
+\begin{equation}
+  \underline{z}_{\text{LP}}(P') \;=\; \min_{w \in \mathcal{W}(P')} \; c^\top w \quad \text{s.t.} \quad R w \le C,
+\end{equation}
+where $\mathcal{W}(P') \subseteq \mathcal{W}_0$ fixes the decision variables in $P'$ and leaves unfixed variables in a compact separable domain $\mathcal{W}_0$. Then for \emph{any} non-positive dual multiplier vector $\beta \le 0$ on $R w \le C$, every feasible completion $w \in \mathcal{W}(P')$ with $R w \le C$ satisfies
+\begin{equation}
+  c^\top w \;\ge\; \Phi(P'; \beta) \;:=\; \beta^\top C + \min_{w \in \mathcal{W}(P')} (c - R^\top \beta)^\top w.
+  \label{eq:gen_benders}
+\end{equation}
+\end{proposition}
+
+\begin{corollary}[Multi-Resource Assignment / GAP Specialization]
+\label{cor:gap}
+For multi-resource assignment where $\mathcal{W}_0 = \{w \ge 0 : \sum_{m=0}^{M-1} w_{t,m} = 1\;\forall t\}$ and capacity constraints are $\sum_{t=0}^{N-1} r_{t,m,q} w_{t,m} \le C_{m,q}$ with duals $\beta_{m,q} \le 0$, define $\tilde{c}_{t,m}(\beta) := c_{t,m} - \sum_q \beta_{m,q} r_{t,m,q}$ and $\alpha_t(\beta) := \min_m \tilde{c}_{t,m}(\beta)$. Then \eqref{eq:gen_benders} reduces in $O(|P'|)$ arithmetic to
+\begin{equation}
+  f(w) \;\ge\; \Phi(P'; \beta) \;=\; \sum_{m,q} \beta_{m,q} C_{m,q} + \sum_{t=0}^{N-1} \alpha_t(\beta) + \sum_{(t,m) \in P'} \big(\tilde{c}_{t,m}(\beta) - \alpha_t(\beta)\big).
+  \label{eq:gap_benders}
+\end{equation}
+\end{corollary}
+
+\begin{theorem}[Conformal PAC-Admissible Hybrid Regime]
+\label{thm:conformal}
+Suppose total cost decomposes as $f(x,y) = f_{\text{quant}}(x,y) + f_{\text{sem}}(x)$ where $f_{\text{sem}}(x) \ge 0$ is a non-symbolic semantic cost with remaining residual $h^*_{\text{sem}}(P_v)$ estimated by a surrogate $\hat{h}_{\text{sem}}(P_v)$. Given $n$ i.i.d.\ calibration instances $\{(\mathcal{P}_i, x^*_i)\}_{i=1}^n$ drawn from the same distribution as $\mathcal{P}_{\text{test}}$, define the instance-level maximum overestimation score
+\begin{equation}
+  S_i \;:=\; \max_{0 \le d \le |x^*_i|} \Big(\hat{h}_{\text{sem}}(x^*_{i,\le d}) - h^*_{\text{sem}}(x^*_{i,\le d})\Big),
+\end{equation}
+and let $\hat{q}_{1-\alpha}$ be the $\lceil(n+1)(1-\alpha)\rceil / n$ empirical quantile of $\{S_1,\dots,S_n\}$. Define the conformal hybrid lower bound
+\begin{equation}
+  \underline{z}_\alpha(P_v) \;:=\; g(P_v) + \underline{h}_{\text{exact}}(P_v) + \max\!\big(0,\; \hat{h}_{\text{sem}}(P_v) - \hat{q}_{1-\alpha}\big).
+\end{equation}
+Then with probability at least $1-\alpha$, $\underline{z}_\alpha(x^*_{\text{test},\le d}) \le z^*$ holds simultaneously for all prefixes $d \in \{0,\dots,|x^*_{\text{test}}|\}$ \citep{vovk2005conformal,lei2018conformal}. Consequently, when $\underline{z}_\alpha$ is used strictly for dual-bound fathoming---with Type~I/II cuts and reduced-cost fixings restricted to $\underline{h}_{\text{exact}}$ and state-dominance disabled (unless $\hat{h}_{\text{sem}}(P_v) = \hat{h}_{\text{sem}}(\sigma(P_v))$ is signature-invariant)---\texttt{DualBnC} retains $(1-\alpha)$ zero-optimality-loss soundness without any depth-wise union-bound degradation.
+\end{theorem}
+
+\paragraph{Practical Calibration Scope and State-Dominance Interaction.}
+Theorem~\ref{thm:conformal} requires an offline calibration set with exact reference trajectories $x^*_i$ and exact per-prefix semantic residuals $h^*_{\text{sem}}$; this exact evaluation is paid \emph{only once offline}, while the fast surrogate $\hat{h}_{\text{sem}}$ guides online pruning. Restricting Type~IIa/IIb cuts and reduced-cost fixings to $\underline{h}_{\text{exact}}$---and disabling state-dominance under general path-dependent surrogates---is essential because conformal validity along $x^*_{\text{test}}$ does not uniformly bound distinct prefixes $P_{\text{prev}}$ that could otherwise be falsely fathomed after registering $\sigma(P_{\text{prev}})$ in the transposition table.
+
+\begin{proposition}[Cut-Free Pointwise Dominance]
+\label{prop:cutfree}
+Under identical fixed DFS proposal ordering without dynamic Type~I cut learning (or with a fixed static cut store $\mathcal{K}$), \texttt{DualBnC-Bounds} expands no more nodes than \texttt{ToT-DFS} pointwise on every instance: $N_{\text{DualBnC-Bounds}} \le N_{\text{ToT-DFS}}$.
+\end{proposition}
+
+\begin{remark}[Non-Monotonicity Under Dynamic Type~I Cut Learning]
+\label{rem:nonmono}
+When dynamic Type~I conflict learning is active, pointwise dominance $N_{\text{DualBnC}} \le N_{\text{FeasCDCL}}$ does \emph{not} hold universally. Consider a depth-3 binary tree where subtree $A$ is suboptimal (fathomed immediately by \texttt{DualBnC}'s dual bound) but contains a single infeasible leaf yielding a short global Type~I core $\{d_2\}$ that would prune a large downstream subtree $B$ whose dual bound is loose. \texttt{Feas-CDCL} explores $A$, learns $\{d_2\}$, and prunes $B$; \texttt{DualBnC} fathoms $A$ before learning $\{d_2\}$ and must explore $B$. This classic CDCL/branch-and-cut non-monotonicity explains why dominance holds in expectation and asymptotically rather than pointwise under interacting dynamic cut stores.
+\end{remark}
+
+\begin{theorem}[Finite Convergence and Constrained Exponential Separation]
+\label{thm:sep}
+On any finite decision tree of depth $D$ and branching factor $b \ge 2$, \texttt{DualBnC} terminates in at most $(b^{D+1}-1)/(b-1)$ expansions with $\Delta_T = 0$ (under complete branching). Moreover, for every $D \ge 5$, $b \ge 3$, and $1 \le k \ll D$, there exists a \emph{constrained} multi-resource family $\mathcal{P}^{\text{con}}_{D,b,k}$ containing non-trivial infeasible subtrees on which \texttt{Feas-CDCL} actively learns Type~I feasibility cuts, yet still expands $N_{\text{FeasCDCL}} = \Omega((b-1)^{D-k})$ nodes, whereas \texttt{DualBnC} expands $N_{\text{DualBnC}} = O(D \cdot b^k)$ nodes.
+\end{theorem}
+
+\begin{proposition}[Token Savings and Wall-Clock Break-Even]
+\label{prop:breakeven}
+Let $T_{\text{LLM}}$ denote mean LLM latency per expanded node, $T_{\text{solve}}$ mean LP + cut-extraction latency per oracle evaluation, and $\bar{b}_{\text{eval}} \le b$ mean oracle evaluations per expanded node. If \texttt{DualBnC} reduces expanded nodes from $N_0$ to $N_{\text{BnC}} = (1-\rho) N_0$ with pruning rate $\rho \in [0, 1)$, then generated tokens drop by factor $(1-\rho)$, and total wall-clock time strictly improves whenever
+\begin{equation}
+  \frac{T_{\text{solve}}}{T_{\text{LLM}}} \;<\; \frac{\rho}{1 - \rho} \cdot \frac{1}{\bar{b}_{\text{eval}}}.
+  \label{eq:breakeven}
+\end{equation}
+\end{proposition}
+
+\begin{proposition}[Early Incumbent Activation and Anytime Gap Behavior]
+\label{prop:anytime}
+Let $t_1$ be the first iteration at which a feasible incumbent $z^{\text{inc}}_{t_1} < +\infty$ is found. For all $t < t_1$, zero feasible nodes can be fathomed by dual bound and zero Type~II optimality cuts can activate. Under pure \texttt{Best-Bound}, if all $b^d$ nodes at depth $d < D$ satisfy $\underline{z}(v) < z^*$, then $t_1 = \Omega(b^d)$. On feasible-dive instances (where the initial greedy dive encounters at most $O(1)$ dead ends), both \texttt{DFS} and Phase~1 of \texttt{Diving-then-Best-Bound} reach depth $D$ in $t_1 = O(D)$ expansions, activating Type~II cuts immediately (whereas on heavily constrained trees with deep infeasible subtrees, DFS may backtrack prior to $t_1$); unlike pure \texttt{DFS}, Phase~2 best-bound pops in \texttt{Diving-then-Best-Bound} systematically raise $z^{\text{LB}}_t = \min_{u\in\mathcal{Q}_t}\underline{z}(u)$ to close the certified gap $\Delta_t$.
+\end{proposition}
+
+% ==============================================================================
+\section{Benchmarks and Experimental Formulations}
+\label{sec:benchmarks}
+
+To make this study self-contained and reproducible, we specify the exact formulation, LP relaxation, semantic validator, and state signature for all five benchmark suites:
+
+\begin{enumerate}
+  \item \textbf{Suite~A (\texttt{P-SCO}):} Planted Multi-Resource Semantic-Combinatorial Assignment ($N$ tasks $\times$ $M$ hosts, $Q=2$ resources: CPU and RAM). Decision $d_t = (t, m)$ assigns task $t$ to host $m$ at cost $c_{t,m}$ and demand $r_{t,m,q}$ subject to $\sum_t r_{t,m,q} w_{t,m} \le C_{m,q}$ and natural-language semantic policies $\Psi_{\text{sem}}$ (anti-affinity \texttt{not\_same\_machine}, pairwise \texttt{forbid\_pair}, unary \texttt{forbid\_single}). The \texttt{HiGHS} LP relaxes integrality ($w_{t,m} \in [0,1]$) and ignores unvisited semantic rules (guaranteeing 100\% admissibility), yielding exact reduced costs and Type~IIb Benders duals $\beta_{m,q} \le 0$. Ground truth $z^*$ is computed offline via \texttt{OR-Tools CP-SAT}.
+  \item \textbf{Suite~B1 (\texttt{NATURAL PLAN} Trip Planning \citep{zheng2024naturalplan}):} Official $N=7$ (live MLX), $N=8$ ($40$ instances), and hardest $N=10$ ($30$ instances) splits. Each city $i$ has stay duration $\delta_i$ and optional hard day-window constraints; we augment valid flight edges $(u, v)$ with deterministic hash-seeded flight costs $c_{u,v} \in [80, 320]$ so every valid tour has a unique optimal cost verified offline by \texttt{CP-SAT}. The \texttt{HiGHS} LP solves a minimum-cost bipartite out-degree/in-degree assignment relaxation over unvisited cities plus time-window feasibility checks. State signature $\sigma(P_v) = (\text{frozenset(visited)}, \text{last\_city})$.
+  \item \textbf{Suite~B2 (\texttt{NATURAL PLAN} Meeting Planning \citep{zheng2024naturalplan}):} Official $N=9$ split ($30$ instances). The objective minimizes missed friends ($N - \text{friends\_met}$) subject to travel times, meeting durations, and friend availability windows. Ground truth $z^*$ is verified offline via exact bitmask dynamic programming. The \texttt{HiGHS} LP solves a multi-deadline time-budget knapsack relaxation bounding the maximum number of remaining reachable friends. State signature $\sigma(P_v) = (\text{frozenset(met)}, \text{location}, \text{current\_time})$.
+  \item \textbf{Suite~C (Cost-Aware \texttt{PlanBench} \citep{valmeekam2023planbench,zhang2025costaware}):} Costed 5-block Blocksworld ($30$ instances, horizon $D_{\max}=8$) with heterogeneous move costs $c_{b,d}$ and natural-language fragility constraints forbidding specific $(b, d)$ stacks. Ground truth $z^*$ is computed offline via exact Dijkstra. The \texttt{HiGHS} LP solves an admissible operator-counting / fact-landmark LP \citep{pommerening2014operator} over move counts $y_{b,d} \ge 0$: (i) every non-well-placed block $b$ must execute $y_{b,\text{goal}[b]} \ge 1$; (ii) if currently on $\text{goal}[b]$ above a misplaced ancestor, $\sum_{d \neq \text{goal}[b]} y_{b,d} \ge 1$; (iii) any block sitting above a block that must move or receive a child must move off at least once; and (iv) $\sum y_{b,d} \le D_{\max} - \text{depth}$. State signature $\sigma(P_v) = (\text{canonical\_config}, \text{depth})$ satisfies Assumption~(A6) under finite horizon. Crucially, because 5-block states have up to 20 legal moves, complete branching requires $k \ge 20$ (we use $k = 25$).
+  \item \textbf{Suite~D (\texttt{HybridNLAlloc}, Non-Symbolic Hybrid Benchmark):} Deploy $N$ cloud workloads ($N=8$ in controlled scaling; $N=6$ in live MLX runs to match the $B=800$ local token budget) onto $M=4$ clusters (\texttt{EU-Frankfurt-Gov}, \texttt{US-East-GPU}, \texttt{US-West-Spot}, and \texttt{AP-Tokyo-Edge}) with hard CPU/RAM capacities and monetary infrastructure costs $c^{\text{infra}}_{t,m}$. Crucially, compliance, low-jitter GPU, preemption-safety, and sensitive/untrusted co-location policies are presented \emph{only in natural-language prose} (no numerical penalty tables appear in the prompt). Total cost is $f(x) = f_{\text{infra}}(x) + f_{\text{sem}}(x)$, where the hidden evaluation rubric scores four additive risk penalties:
+  \[
+    f_{\text{sem}}(x) = \sum_{t=0}^{N-1}\Big(45\,\mathbb{I}_{\text{HIPAA}}(t,m_t) + 30\,\mathbb{I}_{\text{GPU}}(t,m_t) + 35\,\mathbb{I}_{\text{preempt}}(t,m_t)\Big) + \sum_{t < t'} 40\,\mathbb{I}_{\text{coloc}}(t,t',m_t,m_{t'}).
+  \]
+  The exact \texttt{HiGHS} LP bounds only $f_{\text{infra}}(x)$. For Section~\ref{sec:exp_conformal}, we train a genuine \textbf{learned Ridge regression surrogate} $\hat{h}_{\text{sem}}(P_v) = \max(0, \hat{w}^\top \phi(P_v))$ ($\ell_2 = 2.0$) on an independent training split ($n_{\text{train}}=80$) using $11$ observable partial-state features $\phi(P_v)$ (remaining workload attribute counts, normalized capacity shortfalls on compliant/GPU/non-preemptible clusters, and active sensitive/untrusted co-location pressure), without accessing the hidden rubric weights; split-conformal quantiles $\hat{q}_{1-\alpha}$ are then calibrated on $n_{\text{cal}}=100$ instances and evaluated on $n_{\text{test}}=50$ held-out instances with state-dominance disabled (Theorem~\ref{thm:conformal}). In the $6\times 4$ live MLX runs (Table~\ref{tab:mlx}), \texttt{ConformalHybridOracle} uses a lightweight feature-heuristic residual estimator calibrated independently on $n_{\text{cal}}=60$ $6\times 4$ instances ($\hat{q}_{0.95}=21.70$ / $18.24$, differing from the $8\times 4$ Ridge quantile $\hat{q}_{0.95}=28.71$ due to problem size and surrogate family).
+\end{enumerate}
+
+\paragraph{Experimental Transparency: Two Distinct Evaluation Regimes.}
+To eliminate any ambiguity between live LLM behavior and algorithmic scaling sweeps, we strictly separate:
+(1) \textbf{Live Local LLM Evaluations (\S\ref{sec:exp_live}):} Real open-weight models (\texttt{Qwen3.5-9B-4bit} and \texttt{gemma-3-12b-it-4bit}) running locally on Apple M6 Unified Memory via \texttt{mlx-lm}, including iterative self-debugging Text-to-MILP, real-LLM Prompt-Cut Injection ablations, and KV-cache benchmarks; and
+(2) \textbf{Controlled Synthetic-Proposer Scaling Studies (\S\ref{sec:exp_synth}--\S\ref{sec:exp_abl}):} Large-budget ($4\text{k}$--$32\text{k}$ simulated tokens, $120$ tokens/call) algorithmic sweeps using a deterministic noisy-cost proposer (\texttt{MockProposer}, Gaussian step noise) alongside zero-token \texttt{Classical-BnC} baselines to isolate search-engine asymptotics with paired bootstrap 95\% confidence intervals ($5,000$ resamples).
+
+% ==============================================================================
+\section{Empirical Evaluation}
+\label{sec:exp}
+
+\subsection{Live Multi-Model Apple M6 Evaluation and Iterative Text-to-MILP}
+\label{sec:exp_live}
+
+We evaluate two distinct open-weight model architectures running locally on Apple M6 (32\,GB Unified Memory, \$0 API spend) via \texttt{mlx-lm}: \texttt{Qwen3.5-9B-4bit} (hybrid Gated DeltaNet + Attention) and \texttt{gemma-3-12b-it-4bit} (pure Attention). Each model is evaluated across four domains with $n=12$ instances per domain ($48$ instances per model, $96$ total live-LLM instances) at a matched generation budget of $B=800$ tokens per instance (Table~\ref{tab:mlx} and Figure~\ref{fig:anytime}b). Mean tokens can slightly exceed $B=800$ (e.g., $816$, $821$) because the budget check $\text{toks} \ge B$ executes prior to the next LLM call, allowing the final generation step to finish cleanly. Complete branching width ($k=25$ on Blocksworld, $k=4$ on \texttt{P-SCO} and Suite~D, $k=7$ on \texttt{Trip}) is enforced throughout, eliminating the beam-truncation artifact.
+
+\begin{table}[t]
+\centering
+\caption{Live Apple M6 MLX multi-model evaluation across four domains ($n=12$/domain, $48$ instances/model, $B=800$ tokens/instance). Paired bootstrap 95\% CIs on aggregate exact optimality confirm significant gains for \texttt{DualBnC-Full} over both \texttt{Feas-CDCL} and \texttt{DualBnC-Bounds} on both architectures.}
+\label{tab:mlx}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Model Family} & \textbf{Domain ($n=12$)} & \textbf{Feas-CDCL} (Opt\%/Toks) & \textbf{Bounds-Only} (Opt\%/Toks) & \textbf{DualBnC-Full} (Opt\%/Toks) & \textbf{Solver \%} \\
+\midrule
+\texttt{Qwen3.5-9B-4bit} & P-SCO ($8\times 4$) & 8.3\% / 819 & 16.7\% / 775 & \textbf{41.7\% / 715} & 0.03\% \\
+ & NAT.\ PLAN Trip ($N=7$) & 100.0\% / 225 & 100.0\% / 167 & \textbf{100.0\% / 150} & 0.03\% \\
+ & PlanBench (BW-5, $k=25$) & 0.0\% / 810 & 100.0\% / 164 & \textbf{100.0\% / 142} & 0.07\% \\
+ & Suite~D HybridNL ($6\times 4$) & 0.0\% / 816 & 33.3\% / 818 & \textbf{58.3\% / 812} & 0.02\% \\
+ & \emph{Aggregate ($n=48$)} & \emph{27.1\% / 667} & \emph{62.5\% / 481} & \textbf{\emph{75.0\% / 455}} & \emph{0.03\%} \\
+\midrule
+\texttt{gemma-3-12b-it-4bit} & P-SCO ($8\times 4$) & 8.3\% / 811 & 16.7\% / 791 & \textbf{41.7\% / 713} & 0.02\% \\
+ & NAT.\ PLAN Trip ($N=7$) & 100.0\% / 264 & 100.0\% / 193 & \textbf{100.0\% / 192} & 0.01\% \\
+ & PlanBench (BW-5, $k=25$) & 0.0\% / 821 & 91.7\% / 259 & \textbf{91.7\% / 259} & 0.03\% \\
+ & Suite~D HybridNL ($6\times 4$) & 50.0\% / 814 & 33.3\% / 835 & \textbf{50.0\% / 818} & 0.01\% \\
+ & \emph{Aggregate ($n=48$)} & \emph{39.6\% / 677} & \emph{60.4\% / 519} & \textbf{\emph{70.8\% / 495}} & \emph{0.02\%} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Key Live-LLM Findings.}
+\begin{itemize}
+  \item \textbf{Statistically Significant Aggregate Gains Across Both Architectures:} On \texttt{Qwen3.5-9B-4bit} ($n=48$), \texttt{DualBnC-Full} raises exact optimality by $+47.9\%$ $[+31.2, +62.5]$ over \texttt{Feas-CDCL} ($27.1\% \to 75.0\%$, saving $212.7$ $[+127.0, +297.9]$ tokens/instance) and by $+12.5\%$ $[+2.1, +25.0]$ over \texttt{DualBnC-Bounds}. On \texttt{gemma-3-12b-it-4bit} ($n=48$), \texttt{DualBnC-Full} raises exact optimality by $+31.2\%$ $[+14.6, +47.9]$ over \texttt{Feas-CDCL} ($39.6\% \to 70.8\%$, saving $182.4$ $[+107.4, +258.0]$ tokens/instance) and by $+10.4\%$ $[+2.1, +18.8]$ over \texttt{DualBnC-Bounds}. On \texttt{gemma-3-12b}, note that per-domain exact optimality ties \texttt{Feas-CDCL} on \texttt{Trip} and \texttt{Suite~D} and ties \texttt{Bounds-Only} on \texttt{BW-5}; the statistically significant aggregate lift over \texttt{Bounds-Only} is driven by \texttt{P-SCO} ($+25.0\%$) and recovering \texttt{Bounds-Only}'s drop on \texttt{Suite~D} ($+16.7\%$). Solver wall-clock overhead stays at $0.01\%$--$0.07\%$.
+  \item \textbf{Complete Branching Resolves Blocksworld:} With complete branching width ($k=25$), live \texttt{DualBnC-Full} leaps from $0.0\%$ (\texttt{Feas-CDCL}) to \textbf{100.0\%} exact optimality on \texttt{Qwen3.5-9B} ($141.7$ vs.\ $809.8$ tokens, $5.7\times$ reduction) and \textbf{91.7\%} on \texttt{gemma-3-12b} ($258.5$ vs.\ $820.9$ tokens, $3.2\times$ reduction).
+  \item \textbf{Live Conformal Hybrid Value on Suite~D:} On \texttt{Qwen3.5-9B}, \texttt{DualBnC-Full} (\texttt{ConformalHybridOracle}, $\hat{q}_{0.95}=21.70$) raises exact optimality from $0.0\%$ (\texttt{Feas-CDCL}, $20.6\%$ gap) and $33.3\%$ (infra-only \texttt{DualBnC-Bounds}, $5.3\%$ gap) to \textbf{58.3\%} ($4.0\%$ gap). On \texttt{gemma-3-12b}, the stronger 12B prose prior allows \texttt{Feas-CDCL} to reach $50.0\%$, whereas infra-only \texttt{DualBnC-Bounds} drops to $33.3\%$ because sorting children by monetary infrastructure cost alone biases exploration toward cheap non-compliant spot clusters; adding the calibrated conformal semantic bound restores $50.0\%$ optimality ($+16.7\%$ over \texttt{DualBnC-Bounds}).
+  \item \textbf{Real-LLM Prompt-Cut Injection vs.\ Hard Pre-LLM Filtering Ablation:} On \texttt{P-SCO} ($n=12$), removing prompt cut injection (\texttt{DualBnC-NoPromptCuts}, retaining hard pre-LLM filtering) achieves identical $41.7\%$ exact optimality and $2.96\%$ gap on both \texttt{Qwen3.5-9B} ($703.2$ vs.\ $715.2$ tokens; $33.0$ vs.\ $32.2$ nodes) and \texttt{gemma-3-12b} ($712.0$ vs.\ $712.5$ tokens; $30.7$ vs.\ $30.9$ nodes). Thus, \emph{hard pre-LLM filtering} drives virtually all of the cross-branch cut lift on 9B--12B models, while prompt cut injection contributes only a marginal node-count reduction.
+  \item \textbf{Instance-Prefix KV-Cache Speedup:} Benchmarking \texttt{Qwen3.5-9B-4bit} on \texttt{P-SCO} ($4$ instances $\times$ $3$ repeated node queries) shows instance-level shared-prefix KV reuse cuts mean prefill latency from $806.8\text{ ms}$ to $110.8\text{ ms}$ (\textbf{7.28$\times$ prefill speedup}).
+  \item \textbf{Iterative Self-Debugging Text-to-MILP Baseline:} Upgrading one-shot code generation to an \texttt{OptiMUS}-style 3-round self-debugging loop ($R=3$ turns, $1,500$ tokens/turn, $B=4,500$ total tokens, feeding full Python tracebacks and constraint-validator diagnostics back to \texttt{Qwen3.5-9B-4bit}) across $n=10$ instances each of \texttt{P-SCO} and Suite~D still yields $0.0\%$ feasible / $0.0\%$ optimal (mean $2,411$ tokens on \texttt{P-SCO}, $3,092$ tokens on Suite~D), failing primarily on constraint mis-transcription causing silent infeasible models ($6/10$ on \texttt{P-SCO}) and Python syntax/indentation errors ($4/10$). While larger frontier coding models (e.g., \texttt{OptiMUS-0.3} with cloud APIs) can solve purely symbolic \texttt{P-SCO} instances, Suite~D's unquantified prose compliance rubrics remain structurally uncompilable into static algebraic equations regardless of coding capability.
+\end{itemize}
+
+\subsection{Controlled Synthetic-Proposer Pareto Scaling and Classical B\&B Baselines}
+\label{sec:exp_synth}
+
+Table~\ref{tab:main} and Figure~\ref{fig:pareto} report compute-matched performance across all five suites under controlled synthetic-proposer scaling, alongside zero-token \texttt{Classical-BnC} baselines (using the identical \texttt{HiGHS} oracle and cut store with greedy step-cost or random branching).
+
+\begin{table}[t]
+\centering
+\caption{Controlled synthetic-proposer scaling across all five suites with paired bootstrap 95\% CIs (\texttt{DualBnC} vs.\ \texttt{Feas-CDCL}), plus zero-token \texttt{Classical-BnC} (Greedy) reference. On \texttt{HybridNLAlloc}, $^\dagger$ denotes truly policy-blind \texttt{Classical-BnC (Infra-Only)} solved as a single monetary-cost MIP ($1$ solve, $0.0\%$ opt, $47.20\%$ avg gap); see Table~\ref{tab:suite_d} for both \texttt{Infra-Only} and the 134-node \texttt{Leaf-Rubric} baseline.}
+\label{tab:main}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Suite ($n$, Budget)} & \textbf{Feas-CDCL} & \textbf{OLP-Proxy} & \textbf{DualBnC-Full} & \textbf{$\Delta$ Opt\% [95\% CI]} & \textbf{Sim.\ Toks Saved [95\% CI]} & \textbf{Classical-BnC} \\
+ & (Opt\% / Toks) & (Opt\% / Toks) & (Opt\% / Toks) & (vs.\ Feas-CDCL) & (vs.\ Feas-CDCL) & (Opt\% / Nodes) \\
+\midrule
+P-SCO $10\times 4$ ($40$, $32\text{k}$) & 15.0\% / 32.0k & 2.5\% / 31.4k & \textbf{92.5\% / 16.1k} & $+77.5\%$ $[+65.0, +90.0]$ & $15.9\text{k}$ $[+12.8\text{k}, +18.8\text{k}]$ & 100.0\% / 164.2 \\
+Trip $N=8$ ($40$, $16\text{k}$) & 95.0\% / 3.9k & 67.5\% / 12.6k & \textbf{100.0\% / 2.5k} & $+5.0\%$ $[0.0, +12.5]$ & $1.4\text{k}$ $[+0.6\text{k}, +2.4\text{k}]$ & 100.0\% / 21.0 \\
+Trip $N=10$ ($30$, $16\text{k}$) & 73.3\% / 10.3k & 80.0\% / 6.6k & \textbf{86.7\% / 6.1k} & $+13.3\%$ $[+3.3, +26.7]$ & $4.2\text{k}$ $[+2.7\text{k}, +5.8\text{k}]$ & 100.0\% / 72.7 \\
+Meet $N=9$ ($30$, $16\text{k}$) & 43.3\% / 16.1k & 76.7\% / 6.1k & \textbf{100.0\% / 2.9k} & $+56.7\%$ $[+40.0, +73.3]$ & $13.2\text{k}$ $[+12.1\text{k}, +14.0\text{k}]$ & 100.0\% / 23.9 \\
+PlanBench BW-5 ($30$, $16\text{k}$) & 6.7\% / 16.1k & 50.0\% / 3.4k & \textbf{100.0\% / 0.6k} & $+93.3\%$ $[+83.3, +100.0]$ & $15.5\text{k}$ $[+15.3\text{k}, +15.6\text{k}]$ & 100.0\% / 5.5 \\
+HybridNLAlloc ($50$, $16\text{k}$) & 54.0\% / 16.1k & 80.0\% / 11.3k & \textbf{74.0\% / 12.5k} & $+20.0\%$ $[0.0, +38.0]$ & $3.6\text{k}$ $[+2.4\text{k}, +4.8\text{k}]$ & 0.0\% / 1$^\dagger$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_pareto_all_suites.png}
+  \caption{Controlled synthetic-proposer Pareto curves across Suites~A, B1, B2, and~C (including \texttt{OLP-Proxy} on every suite and complete branching width $k=25$ on Suite~C).}
+  \label{fig:pareto}
+\end{figure}
+
+Three findings stand out in Table~\ref{tab:main}:
+\begin{enumerate}
+  \item \textbf{Dominance Over Test-Time Search Baselines:} Across all five suites, \texttt{DualBnC} outperforms \texttt{Best-of-N}, \texttt{ToT-DFS}, and \texttt{Feas-CDCL}; it outperforms \texttt{OLP-Proxy} on all four exact suites (A--C) and strictly dominates it in formal prefix-admissibility coverage on Suite~D ($1.000$ vs.\ $0.720$). On Cost-Aware \texttt{PlanBench} with complete branching width ($k=25$), \texttt{DualBnC} certifies \textbf{100.0\% exact optimality} (30/30 instances) in an average of $588$ simulated tokens ($4.9$ nodes)---a \textbf{$27.3\times$} token reduction over \texttt{Feas-CDCL} ($6.7\%$ opt, $16.1\text{k}$ tokens) with zero false pruning. On \texttt{Trip} $N=8$, where \texttt{Feas-CDCL} already reaches $95.0\%$, the $+5.0\%$ optimality gain is not statistically significant ($[0.0, +12.5]$), but token savings ($1.4\text{k}$ $[+0.6\text{k}, +2.4\text{k}]$, $36.1\%$ reduction) are significant, and on the harder $N=10$ split both optimality ($+13.3\%$) and token reduction ($40.9\%$) are statistically significant.
+  \item \textbf{PRM False Pruning Failure Mode:} \texttt{OLP-Proxy} drops \emph{below} \texttt{ToT-DFS} on \texttt{Trip} $N=8$ ($67.5\%$ vs.\ $85.0\%$ at $16\text{k}$) and stalls at $50.0\%$ on \texttt{PlanBench} because noisy non-admissible bounds silently discard optimal branches.
+  \item \textbf{Honest Comparison Against Zero-Token \texttt{Classical-BnC}:} On purely symbolic Suites~A--C, zero-token \texttt{Classical-BnC} naturally reaches $100\%$ optimality at negligible CPU cost. On Suite~D (\texttt{HybridNLAlloc}), however, a truly policy-blind classical solver optimizing monetary infrastructure cost alone ($^\dagger$Table~\ref{tab:main}) achieves \textbf{0.0\% optimality} with a \textbf{47.20\% average optimality gap} because it packs HIPAA/stateful workloads onto cheap spot clusters.
+\end{enumerate}
+
+\subsection{End-to-End Conformal Hybrid Validation on Suite~D (Learned Ridge Surrogate)}
+\label{sec:exp_conformal}
+
+Table~\ref{tab:suite_d} and Figure~\ref{fig:conf_scale}(a) validate Theorem~\ref{thm:conformal} end-to-end on \texttt{HybridNLAlloc} ($n_{\text{train}}=80$, $n_{\text{cal}}=100$, $n_{\text{test}}=50$, $B=16\text{k}$ simulated tokens) using the learned 11-feature Ridge regression surrogate $\hat{h}_{\text{sem}}(P_v)$. We include \emph{two} transparent classical baselines: (i) \texttt{Classical-BnC (Infra-Only)}, which optimizes $f_{\text{infra}}$ alone and is evaluated on $f_{\text{infra}}+f_{\text{sem}}$ strictly post hoc ($0.0\%$ opt, $47.20\%$ gap); and (ii) \texttt{Classical-BnC (Leaf-Rubric)}, which branches blindly on $f_{\text{infra}}$ but is granted oracle queries to $f_{\text{sem}}$ at complete leaves under a matched 134-node cap ($76.0\%$ opt, $1.30\%$ gap).
+
+Uncalibrated bounding (\texttt{OLP-Proxy}, $q=0$) achieves only \textbf{0.720} simultaneous-prefix coverage (violating admissibility along $x^*_{\text{test}}$ on $14/50 = 28\%$ of test instances), whereas split-conformal calibration yields $\hat{q}_{0.90} = 23.69$ and $\hat{q}_{0.95} = 28.71$, raising empirical simultaneous-prefix coverage to \textbf{1.000} ($50/50$) with \textbf{0.0\% false pruning}. Compared to \texttt{Feas-CDCL}, \texttt{DualBnC-Conformal} ($\alpha=0.10$) improves optimality by $+20.0\%$ $[0.0, +38.0]$, cuts average optimality gap by $2.32\%$ $[+0.67, +4.19]$ ($3.36\% \to 1.04\%$), and saves $3,583$ $[+2,448, +4,762]$ tokens/instance; against truly policy-blind \texttt{Classical-BnC (Infra-Only)}, it improves optimality by $+74.0\%$ $[+62.0, +86.0]$ and cuts gap by $46.16\%$ $[+39.87, +52.71]$. Relative to \texttt{DualBnC-ExactLP}, the linear Ridge surrogate's wide quantile ($\hat{q}_{0.90}=23.69$) yields a modest token savings ($+48.0$ $[+7.2, +105.6]$) and lower avg gap ($1.04\%$ vs.\ $1.22\%$, CI $[-0.19, +0.75]$) with a non-significant $-4.0\%$ ($-2/50$, CI $[-10.0, 0.0]$) opt-rate difference---which, despite $0.0\%$ false pruning, arises from minor frontier and child priority-order shifts under the fixed $16\text{k}$ budget---illustrating the exact precision-vs.-safety trade-off of conformal calibration: tighter neural surrogates shrink $\hat{q}_{1-\alpha}$ and unlock stronger safe pruning.
+
+\begin{table}[t]
+\centering
+\caption{End-to-end split-conformal evaluation on Suite~D (\texttt{HybridNLAlloc}, learned Ridge surrogate: $n_{\text{train}}=80$, $n_{\text{cal}}=100$, $n_{\text{test}}=50$, $B=16\text{k}$).}
+\label{tab:suite_d}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Method} & \textbf{Cal.\ $\hat{q}$} & \textbf{Prefix Cov.} & \textbf{Opt\%} & \textbf{Avg Gap\%} & \textbf{Avg Toks} & \textbf{False Prune\%} \\
+\midrule
+\texttt{Feas-CDCL} & --- & --- & 54.0\% & 3.36\% & 16,080 & 0.0\% \\
+\texttt{OLP-Proxy} (uncalibrated Ridge) & $0.00$ & \textbf{0.720} & 80.0\% & 0.68\% & 11,318 & 0.0\% \\
+\texttt{DualBnC-ExactLP} (no sem.\ bound) & $+\infty$ & 1.000 & 78.0\% & 1.22\% & 12,545 & 0.0\% \\
+\texttt{DualBnC-Conformal} ($\alpha=0.10$) & $23.69$ & \textbf{1.000} & 74.0\% & 1.04\% & 12,497 & \textbf{0.0\%} \\
+\texttt{DualBnC-Conformal} ($\alpha=0.05$) & $28.71$ & \textbf{1.000} & 76.0\% & 1.23\% & 12,516 & \textbf{0.0\%} \\
+\texttt{Classical-BnC} (Infra-Only, no rubric) & --- & --- & \textbf{0.0\%} & \textbf{47.20\%} & 0 & 0.0\% \\
+\texttt{Classical-BnC} (Leaf-Rubric, 134 nodes) & --- & --- & 76.0\% & 1.30\% & 0 & 0.0\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Component Ablations, State-Dominance, Node Selection, and Solver Scaling}
+\label{sec:exp_abl}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_ablation_and_tightness.png}
+  \caption{(a) Component ablation ladder on \texttt{P-SCO} ($10\times 4$, $n=40$, 95\% Wilson CIs). (b) Dual relaxation tightness phase transition validating Theorem~\ref{thm:sep}.}
+  \label{fig:abl}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_anytime_and_multimodel.png}
+  \caption{(a) Certified anytime optimality gap $\Delta_t$ decay across node-selection policies (Proposition~\ref{prop:anytime}). (b) Live Apple M6 MLX multi-model generalization with 95\% Wilson CIs.}
+  \label{fig:anytime}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_conformal_and_scaling.png}
+  \caption{(a) Suite~D learned Ridge surrogate evaluation ($n_{\text{tr}}=80, n_{\text{cal}}=100, n_{\text{te}}=50$) comparing exact optimality rate and average suboptimality gap alongside empirical prefix coverage. (b) Active-fathoming ($d=0.6N$) solver wall-clock overhead comparing Linear Deletion, uncapped \texttt{QuickXplain}, and call-capped \texttt{QuickXplain} (cap $= 16$) up to $1,500$ LP variables at $200\text{ tok/s}$ and $31\text{ tok/s}$ (Proposition~\ref{prop:breakeven}).}
+  \label{fig:conf_scale}
+\end{figure}
+
+\paragraph{Component Ladder and Tightness Phase Transition (Figure~\ref{fig:abl}).}
+On \texttt{P-SCO} ($10\times 4$, $B=32\text{k}$, $n=40$), exact dual bounds produce the largest primary jump (\texttt{Feas-CDCL} $15.0\% \to$ \texttt{Bounds Only} $80.0\%$), while cross-branch cuts deliver an additional $+12.5$ percentage points ($80.0\% \to 92.5\%$) and $-1.86\text{k}$ tokens (\texttt{+Type~I} $82.5\%$, \texttt{+Type~IIa} $90.0\%$, \texttt{+Type~IIb Benders} $92.5\%$ at $-1.12\text{k}$ tokens, \texttt{+RC Fixing} $92.5\%$ at $16.1\text{k}$ tokens). Note that individual single-step increments ($+1/40$ instances) have overlapping CIs, whereas the cumulative cut package (\texttt{Full} vs.\ \texttt{Bounds Only}) provides a clear $+12.5\%$ optimality lift. Interpolating dual tightness $\gamma \in [0, 1]$ (Figure~\ref{fig:abl}b) confirms a sharp phase transition: solve rate stays $5\%$--$15\%$ for $\gamma \le 0.75$ before jumping to $92.5\%$ at full LP tightness $\gamma = 1.0$.
+
+\paragraph{State-Dominance Ablation (Table~\ref{tab:dom_scale}).}
+Isolating residual-equivalence state-dominance cuts with paired bootstrap 95\% CIs confirms statistically significant token reductions on \texttt{Trip} $N=8$ ($-204$ tokens $[+45, +444]$, $-7.5\%$), \texttt{Trip} $N=10$ ($-376$ tokens $[+148, +672]$, $-5.8\%$), and \texttt{Meet} $N=9$ ($-216$ tokens $[+32, +424]$, $-6.9\%$), plus a modest $-2.0\%$ reduction on \texttt{PlanBench} ($-12$ tokens $[0, +36]$), all at $0\%$ optimality loss.
+
+\paragraph{Node Selection: \texttt{DFS} vs.\ \texttt{Diving-then-Best-Bound} vs.\ \texttt{Best-Bound} (Figure~\ref{fig:anytime}a).}
+Consistent with Proposition~\ref{prop:anytime}, pure \texttt{Best-Bound} delays its first feasible incumbent and retains an $11.25\%$ certified gap ($77.5\%$ opt) at $B=32\text{k}$. Both \texttt{DFS} and \texttt{Diving-then-Best-Bound} plunge to an early incumbent in $O(D)$ steps and perform similarly at low budgets ($4\text{k}$--$16\text{k}$, where \texttt{DFS} is slightly tighter by $0.3$--$1.4$ pp because it stays in deep feasible regions). At higher budgets ($B=32\text{k}$), \texttt{Diving-then-Best-Bound}'s periodic best-bound pops raise $z^{\text{LB}}_t$ more systematically, achieving both higher exact optimality ($92.5\%$ vs.\ $90.0\%$) and lower final certified gap ($1.04\%$ vs.\ $1.48\%$).
+
+\paragraph{Active-Fathoming Solver Scaling: Linear Deletion vs.\ \texttt{QuickXplain} ($N = 10 \to 150$, Table~\ref{tab:dom_scale} \& Figure~\ref{fig:conf_scale}b).}
+To measure true large-scale overhead without unactivated-incumbent artifacts, we sweep \texttt{P-SCO} from $10\times 4$ ($40$ LP variables) to $150\times 10$ ($1,500$ LP variables) \emph{conditioned on active fathoming} at depth $d = 0.6N$ (comparing $M$ child LP solves plus one full core minimization per fathomed node). Per-solve \texttt{HiGHS} LP latency grows smoothly from $0.028\text{ ms}$ to $0.401\text{ ms}$. At $N=150\times 10$ ($d=90$, mean core size $|C|=11.7$), \textbf{Linear Deletion} requires $90.0$ LP calls ($39.3\text{ ms/node}$, $23.9\%$ wall-clock share at $200\text{ tok/s}$), whereas Junker's divide-and-conquer \textbf{\texttt{QuickXplain}} cuts LP calls in half ($45.5$ calls, $31.5\text{ ms/node}$, $20.1\%$ at $200\text{ tok/s}$ and $3.8\%$ at $31\text{ tok/s}$), and \textbf{Call-Capped \texttt{QuickXplain}} (cap $= 16$ LP calls, returning a sound superset core) reduces solver time to $14.3\text{ ms/node}$---\textbf{1.7\% overhead at $31\text{ tok/s}$} and \textbf{10.3\% at $200\text{ tok/s}$}. By Proposition~\ref{prop:breakeven}, any pruning rate $\rho > 10.3\%$ still yields a net wall-clock speedup even at $1,500$ LP variables and $200\text{ tok/s}$.
+
+\begin{table}[t]
+\centering
+\caption{Left: State-dominance ablation (paired bootstrap 95\% CIs). Right: Active-fathoming \texttt{HiGHS} LP + core-minimization scaling at depth $d=0.6N$ up to 1,500 LP variables ($25$ output tokens/node reference; overhead shown at $200\text{ tok/s}$ cloud / $31\text{ tok/s}$ local; \texttt{QX-Cap16} uses up to $16$ capped recursive calls plus $1$ final core verification check, i.e., $\le 17.0$ calls).}
+\label{tab:dom_scale}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccc@{\quad}lccccc@{}}
+\toprule
+\textbf{Suite ($n$)} & \textbf{NoDom} & \textbf{WithDom} & \textbf{Toks Saved [95\% CI]} & \textbf{Size (Vars, $d$)} & \textbf{LP (ms)} & \textbf{LinDel} & \textbf{QX} & \textbf{QX-Cap16} & \textbf{Cap16 (200/31)} \\
+\midrule
+Trip $N=8$ ($40$) & 2,724 & 2,520 & $+204$ $[+45,+444]$ & $10\times 4$ ($40, 6$) & 0.028 & 5.7 / 0.3ms & 5.3 / 0.2ms & 5.3 / 0.3ms & 0.2\% / 0.03\% \\
+Trip $N=10$ ($30$) & 6,456 & 6,080 & $+376$ $[+148,+672]$ & $20\times 4$ ($80, 12$) & 0.038 & 11.8 / 0.6ms & 9.9 / 0.6ms & 9.8 / 0.6ms & 0.4\% / 0.07\% \\
+Meet $N=9$ ($30$) & 3,112 & 2,896 & $+216$ $[+32,+424]$ & $40\times 6$ ($240, 24$) & 0.085 & 24.0 / 2.4ms & 19.7 / 2.5ms & 13.9 / 1.8ms & 1.4\% / 0.22\% \\
+BW-5 ($30$) & 600 & 588 & $+12$ $[+0,+36]$ & $80\times 8$ ($640, 48$) & 0.192 & 48.0 / 10.1ms & 34.1 / 10.5ms & 17.0 / 5.9ms & 4.5\% / 0.72\% \\
+ & & & & $150\times 10$ ($1500, 90$) & 0.401 & 90.0 / 39.3ms & 45.5 / 31.5ms & 17.0 / 14.3ms & 10.3\% / 1.74\% \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ==============================================================================
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+
+\texttt{DualBnC} has three primary limitations that define clear avenues for future work: (i) exact zero-optimality-loss certification (Theorem~\ref{thm:sound}) requires complete branching width over a finite candidate action set, restricting open-ended free-form reasoning unless actions are discretized or candidate generators are verified; (ii) the quantitative residual must admit a fast symbolic relaxation (LP or combinatorial bound), though Theorem~\ref{thm:conformal} bridges non-symbolic semantic costs via offline split-conformal calibration; and (iii) on purely symbolic problems whose constraints are already fully algebraic, classical MIP/LBBD solvers remain strictly faster than LLM-guided search.
+
+Within hybrid semantic-combinatorial reasoning and agentic test-time search, however, our theoretical and empirical results demonstrate that replacing heuristic value heads and feasibility-only backjumping with MIP-native admissible dual bounds, Type~I/II cutting planes, weak-duality Benders cuts, reduced-cost fixing, state-dominance pruning, and conformal hybrid calibration closes the optimality gap with provable soundness and modest solver overhead.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% ==============================================================================
+\appendix
+\section{Complete Mathematical Proofs}
+\label{app:proofs}
+
+\begin{proof}[Proof of Theorem~\ref{thm:sound}]
+If $\mathcal{F} = \emptyset$, no feasible leaf is ever evaluated and $z^{\text{inc}}_t = +\infty = z^*$ for all $t$. Otherwise let $\mathcal{F}^* := \{(x^*, y^*) \in \mathcal{F} : f(x^*, y^*) = z^*\} \neq \emptyset$. We prove the invariant by induction on iteration $t$.
+
+\emph{Base case ($t=0$):} Root $v_0 = P_\emptyset$ is an ancestor of every $(x^*, y^*) \in \mathcal{F}^*$ and satisfies $\underline{z}(v_0) \le z^* < +\infty$ by (A1), so $v_0 \in \mathcal{Q}_0$.
+
+\emph{Inductive step ($t \to t+1$):} Assume the invariant holds at iteration $t$. If $z^{\text{inc}}_t \le z^* + \epsilon$, monotonicity of $z^{\text{inc}}$ preserves $z^{\text{inc}}_{t+1} \le z^* + \epsilon$. Otherwise $z^{\text{inc}}_t > z^* + \epsilon$, so there exists an active ancestor $u^* \in \mathcal{Q}_t$ of some $(x^*, y^*) \in \mathcal{F}^*$. If the popped node $v \neq u^*$, then $u^* \in \mathcal{Q}_{t+1}$ and the invariant persists. Now suppose $v = u^*$. None of the seven fathoming mechanisms can discard $v$ (or its next optimal child $u^*_{\text{next}}$ along $x^*$):
+\begin{enumerate}
+  \item \emph{Infeasibility:} $(x^*, y^*) \in \mathcal{E}(P_v) \neq \emptyset$, so by (A1) the oracle cannot certify infeasibility and $\Psi_{\text{sem}}(P_v) = 1$.
+  \item \emph{Dual-bound fathoming:} By (A1), $\underline{z}(v) \le z^*(P_v) = z^* < z^{\text{inc}}_t - \epsilon$, so $\underline{z}(v) \ge z^{\text{inc}}_t - \epsilon$ is false.
+  \item \emph{Type~I cuts:} Since $P_v \subseteq x^*$ and $(x^*,y^*)\in\mathcal{F}$, (A2) ensures no $C_{\text{feas}} \in \mathcal{K}^{\text{feas}}_t$ satisfies $C_{\text{feas}} \subseteq \text{set}(P_v)$.
+  \item \emph{Type~IIa cuts:} For any $(C_{\text{opt}}, \tau) \in \mathcal{K}^{\text{opt}}_t$ matching $P_v$, (A3) yields $\tau \le z^* < z^{\text{inc}}_t - \epsilon$.
+  \item \emph{Type~IIb Benders cuts:} By (A4), $\Phi(P_v; \beta) \le z^* < z^{\text{inc}}_t - \epsilon$.
+  \item \emph{Reduced-cost fixing:} For any ancestor $a$ of $v$ and any $d \in x^*$, (A5) ensures $\underline{z}(a) + \bar{c}_d \le z^* < z^{\text{inc}}_a - \epsilon$, so $d \notin F_a$.
+  \item \emph{State-dominance / transposition cuts:} Suppose $P_v$ is fathomed by a previously registered semantically valid state $P_{\text{prev}}$ with $\sigma(P_{\text{prev}}) = \sigma(P_v)$ and either $g(P_{\text{prev}}) < g(P_v)$ (at pop or generation time) or $g(P_{\text{prev}}) = g(P_v)$ with strictly earlier creation index $t_{\text{gen}}(P_{\text{prev}}) < t_{\text{gen}}(P_v)$ (at generation time). Because pairs $(g(P), t_{\text{gen}}(P))$ are strictly well-founded under lexicographic order, no cyclic mutual fathoming can occur. By (A6), $\mathcal{E}(P_{\text{prev}}) = \mathcal{E}(P_v)$ and $h^*(P_{\text{prev}}) = h^*(P_v)$, so replacing prefix $P_v$ with $P_{\text{prev}}$ yields a completion $(P_{\text{prev}} \oplus x^*_{\text{ext}}, y^*) \in \mathcal{F}$ (hence $\Psi_{\text{sem}}(P_{\text{prev}} \oplus x^*_{\text{ext}}) = 1$) with cost $g(P_{\text{prev}}) + h^*(P_{\text{prev}}) \le g(P_v) + h^*(P_v) = z^*$, i.e., $(P_{\text{prev}} \oplus x^*_{\text{ext}}, y^*) \in \mathcal{F}^*$. By rules (1)--(6), no sound prefix-specific cut could have pruned any ancestor of this optimal solution; hence $P_{\text{prev}}$ either already reached a leaf with cost $z^* < z^{\text{inc}}_t - \epsilon$ (contradiction) or has an active descendant in $\mathcal{Q}_t$ (or in a finite strictly lexicographically smaller dominance chain terminating at an active ancestor in $\mathcal{Q}_t$).
+\end{enumerate}
+If $v$ is a complete leaf, evaluating it sets $z^{\text{inc}}_{t+1} = z^*$. Otherwise, complete branching ($k \ge |\mathcal{A}_{\text{filt}}(v)|$) generates the next optimal child $u^*_{\text{next}}$, which passes (1)--(7) and enters $\mathcal{Q}_{t+1}$. When $\mathcal{Q}_T = \emptyset$, no open ancestor remains, forcing $z^{\text{inc}}_T \le z^* + \epsilon$.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:benders} and Corollary~\ref{cor:gap}]
+For any feasible $w \in \mathcal{W}(P')$ satisfying $Rw \le C$ and any $\beta \le 0$, we have $\beta^\top (Rw - C) \ge 0$, hence
+\[
+  c^\top w \;\ge\; c^\top w - \beta^\top (Rw - C) \;=\; \beta^\top C + (c - R^\top \beta)^\top w \;\ge\; \beta^\top C + \min_{\tilde{w} \in \mathcal{W}(P')} (c - R^\top \beta)^\top \tilde{w} \;=\; \Phi(P'; \beta).
+\]
+For Corollary~\ref{cor:gap}, $\mathcal{W}(P')$ fixes $w_{t,m_t} = 1$ for $(t,m_t) \in P'$ and leaves unfixed tasks $t \notin P'$ on the simplex $\{w_{t,\cdot} \ge 0 : \sum_m w_{t,m} = 1\}$. Thus $\min_{\tilde{w} \in \mathcal{W}(P')} \sum_{t,m} \tilde{c}_{t,m}(\beta) \tilde{w}_{t,m} = \sum_{(t,m_t)\in P'} \tilde{c}_{t,m_t}(\beta) + \sum_{t \notin P'} \alpha_t(\beta) = \sum_{t=0}^{N-1} \alpha_t(\beta) + \sum_{(t,m_t)\in P'} (\tilde{c}_{t,m_t}(\beta) - \alpha_t(\beta))$.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:conformal}]
+Each $S_i = \max_{0 \le d \le |x^*_i|} (\hat{h}_{\text{sem}}(x^*_{i,\le d}) - h^*_{\text{sem}}(x^*_{i,\le d}))$ is a scalar function of instance $i$. Under i.i.d.\ draws, $S_1, \dots, S_n, S_{\text{test}}$ are exchangeable, so split-conformal prediction \citep{vovk2005conformal,lei2018conformal} guarantees $\mathbb{P}(S_{\text{test}} \le \hat{q}_{1-\alpha}) \ge 1-\alpha$. On this event, for every prefix $d \in \{0,\dots,|x^*_{\text{test}}|\}$, $\hat{h}_{\text{sem}}(x^*_{\text{test},\le d}) - \hat{q}_{1-\alpha} \le h^*_{\text{sem}}(x^*_{\text{test},\le d})$. Since $h^*_{\text{sem}} \ge 0$, $\max(0, \hat{h}_{\text{sem}}(x^*_{\text{test},\le d}) - \hat{q}_{1-\alpha}) \le h^*_{\text{sem}}(x^*_{\text{test},\le d})$. Adding exact quantitative admissibility $g(x^*_{\text{test},\le d}) + \underline{h}_{\text{exact}}(x^*_{\text{test},\le d}) \le g(x^*_{\text{test},\le d}) + h^*_{\text{quant}}(x^*_{\text{test},\le d})$ yields $\underline{z}_\alpha(x^*_{\text{test},\le d}) \le z^*$ simultaneously for all $d$. Applying Theorem~\ref{thm:sound} on this event (with Type~I/II cuts and RC fixings restricted to $\underline{h}_{\text{exact}}$ and state-dominance disabled unless $\hat{h}_{\text{sem}}$ is signature-invariant) yields zero optimality loss with probability $\ge 1-\alpha$.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:cutfree} and Theorem~\ref{thm:sep}]
+\emph{Proposition~\ref{prop:cutfree}:} Without dynamic cut learning, the pruning predicate of \texttt{ToT-DFS} is empty while \texttt{DualBnC-Bounds} adds only admissible fathoming $\underline{z}(v) \ge z^{\text{inc}}_t$. Under identical fixed DFS child ordering, \texttt{DualBnC-Bounds} visits a subset of the nodes visited by \texttt{ToT-DFS} and obtains incumbents no worse than \texttt{ToT-DFS} at every shared leaf, hence $N_{\text{DualBnC-Bounds}} \le N_{\text{ToT-DFS}}$ pointwise.
+
+\emph{Theorem~\ref{thm:sep}:} Finite convergence follows because each node has depth $\le D$, branching factor $\le b$, and is popped at most once. For the constrained separation, construct $\mathcal{P}^{\text{con}}_{D,b,k}$ with $b \ge 3$ choices $m \in \{0,\dots,b-1\}$ per stage:
+\begin{itemize}
+  \item Choice $m = b-1$ at stage $k$ is \emph{infeasible} whenever $m \in \{1,\dots,b-2\}$ was chosen at stage $0$ (inducing non-trivial Type~I feasibility cuts that \texttt{Feas-CDCL} actively learns and fires).
+  \item Stages $0,\dots,k-1$ have cost $0$ for $m=0$ and cost $10$ for $m \ge 1$.
+  \item Stages $k,\dots,D-1$ have cost $1$ for all feasible choices $m \in \{0,\dots,b-2\}$ (and $m=b-1$ is feasible when $m=0$ at stage $0$).
+\end{itemize}
+Then $z^* = D - k$ (achieved by $m=0$ on stages $0,\dots,k-1$). After exploring $m=0$ first to set $z^{\text{inc}} = D - k$ in $D$ steps, \texttt{Feas-CDCL} learns Type~I cuts blocking $m=b-1$ at stage $k$, yet every remaining combination of choices $m \in \{0,\dots,b-2\}$ across stages $k,\dots,D-1$ is \emph{feasible} with zero further conflicts, forcing \texttt{Feas-CDCL} to expand $\Omega((b-1)^{D-k})$ internal nodes. By contrast, \texttt{DualBnC} evaluates $\underline{z}(v) = 10 + (D-k) > z^{\text{inc}}$ at depth $\le k$, fathoming every suboptimal subtree in 1 step for $O(D \cdot b^k)$ total expansions.
+\end{proof}
+
+\begin{proof}[Proof of Propositions~\ref{prop:breakeven} and~\ref{prop:anytime}]
+\emph{Proposition~\ref{prop:breakeven}:} Baseline wall-clock time is $N_0 T_{\text{LLM}}$; \texttt{DualBnC} wall-clock time is $(1-\rho)N_0 (T_{\text{LLM}} + \bar{b}_{\text{eval}} T_{\text{solve}})$. Setting $(1-\rho)(T_{\text{LLM}} + \bar{b}_{\text{eval}} T_{\text{solve}}) < T_{\text{LLM}}$ and rearranging yields \eqref{eq:breakeven}.
+
+\emph{Proposition~\ref{prop:anytime}:} While $z^{\text{inc}}_t = +\infty$, no finite $\underline{z}(v)$ satisfies $\underline{z}(v) \ge z^{\text{inc}}_t - \epsilon$. Under pure \texttt{Best-Bound}, every node $u$ with $\underline{z}(u) < z^*$ must be popped before any leaf of cost $\ge z^*$, requiring $\Omega(b^d)$ pops if all depth-$d$ nodes have $\underline{z}(u) < z^*$. Under \texttt{DFS} and Phase~1 of \texttt{Diving-then-Best-Bound}, when the initial greedy dive encounters at most $O(1)$ dead ends (feasible-dive instances), each step extends the deepest child along a single path to depth $D$, reaching $z^{\text{inc}}_{t_1} < +\infty$ in $t_1 = O(D)$ expansions.
+\end{proof}
+
+\section{Prompt Templates and Reproducibility}
+\label{app:repro}
+
+\paragraph{LLM Proposer Prompt Format.}
+Each instance prefills the shared system prompt once:
+\begin{quote}\small\ttfamily
+You are an expert combinatorial optimization reasoning agent. Your goal is to select the best next decisions that satisfy ALL semantic and resource constraints while MINIMIZING total cost. Always respond ONLY with a JSON array of up to k decision\_id strings ranked from best to worst. No extra text.\\
+PROBLEM: <problem.describe\_problem()>
+\end{quote}
+At each expanded node, the short suffix appends the realized prefix $P_v$, current incumbent $z^{\text{inc}}_t$, surviving filtered candidates $\mathcal{A}_{\text{filt}}$, and up to $K_{\text{cut}} = 5$ active one-step-away natural-language cut rules from $\mathcal{K}_t$. All code, fixed seeds, unit tests (\texttt{pytest}), and raw JSONL telemetry logs are publicly available at \url{https://github.com/zarifemrah/dualbnc}, and a plain-English companion overview is published at \url{https://opentheorie.org}.
+
+\end{document}

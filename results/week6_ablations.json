@@ -1,0 +1,129 @@
+{
+  "component_ladder": [
+    {
+      "arm": "ToT-DFS",
+      "opt_pct": 2.5,
+      "avg_gap_pct": 5.214196945808919,
+      "avg_toks": 32040,
+      "avg_cut_fath": 0
+    },
+    {
+      "arm": "Feas-CDCL (+Type I)",
+      "opt_pct": 15.0,
+      "avg_gap_pct": 2.9611809581158686,
+      "avg_toks": 32040,
+      "avg_cut_fath": 748.3
+    },
+    {
+      "arm": "DualBnC (Bounds Only)",
+      "opt_pct": 80.0,
+      "avg_gap_pct": 0.5001365465599668,
+      "avg_toks": 17985,
+      "avg_cut_fath": 0
+    },
+    {
+      "arm": "DualBnC (+Type I Feas)",
+      "opt_pct": 82.5,
+      "avg_gap_pct": 0.3027681255073352,
+      "avg_toks": 17763,
+      "avg_cut_fath": 247.175
+    },
+    {
+      "arm": "DualBnC (+Type IIa OptCore)",
+      "opt_pct": 90.0,
+      "avg_gap_pct": 0.26068542016873125,
+      "avg_toks": 17289,
+      "avg_cut_fath": 306.325
+    },
+    {
+      "arm": "DualBnC (+Type IIb Benders)",
+      "opt_pct": 92.5,
+      "avg_gap_pct": 0.24990955809976573,
+      "avg_toks": 16167,
+      "avg_cut_fath": 382.3
+    },
+    {
+      "arm": "DualBnC (Full + RC Fixing)",
+      "opt_pct": 92.5,
+      "avg_gap_pct": 0.24990955809976573,
+      "avg_toks": 16128,
+      "avg_cut_fath": 383.05
+    }
+  ],
+  "node_selection": {
+    "dfs": {
+      "opt_pct": 90.0,
+      "avg_toks": 16473,
+      "gap_curve": {
+        "2000": 15.216,
+        "4000": 10.164,
+        "6000": 8.084,
+        "8000": 6.484,
+        "12000": 5.468,
+        "16000": 3.366,
+        "24000": 1.874,
+        "32000": 1.478
+      }
+    },
+    "best_bound": {
+      "opt_pct": 77.5,
+      "avg_toks": 15990,
+      "gap_curve": {
+        "2000": 46.25,
+        "4000": 43.75,
+        "6000": 37.5,
+        "8000": 33.75,
+        "12000": 28.75,
+        "16000": 20.0,
+        "24000": 13.75,
+        "32000": 11.25
+      }
+    },
+    "diving_best_bound": {
+      "opt_pct": 92.5,
+      "avg_toks": 16128,
+      "gap_curve": {
+        "2000": 15.605,
+        "4000": 11.127,
+        "6000": 9.491,
+        "8000": 7.423,
+        "12000": 5.448,
+        "16000": 3.677,
+        "24000": 1.879,
+        "32000": 1.042
+      }
+    }
+  },
+  "dual_tightness": [
+    {
+      "gamma": 0.0,
+      "opt_pct": 7.5,
+      "avg_toks": 32040,
+      "avg_nodes": 267
+    },
+    {
+      "gamma": 0.25,
+      "opt_pct": 7.5,
+      "avg_toks": 32040,
+      "avg_nodes": 267
+    },
+    {
+      "gamma": 0.5,
+      "opt_pct": 5.0,
+      "avg_toks": 32040,
+      "avg_nodes": 267
+    },
+    {
+      "gamma": 0.75,
+      "opt_pct": 15.0,
+      "avg_toks": 32040,
+      "avg_nodes": 267
+    },
+    {
+      "gamma": 1.0,
+      "opt_pct": 92.5,
+      "avg_toks": 17157,
+      "avg_nodes": 142.975
+    }
+  ]
+}
