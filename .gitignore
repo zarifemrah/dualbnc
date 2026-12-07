@@ -33,6 +33,7 @@ paper/*.log
 paper/*.out
 paper/*.synctex.gz
 paper/*.toc
+paper/arxiv_submission*
 
 # Internal working & review notes (kept local, excluded from public repo)
 RESEARCH_PLAN.md

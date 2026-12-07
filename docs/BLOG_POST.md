@@ -1,7 +1,7 @@
 # Why AI Reasoning Hits a Wall—and How 70 Years of Math Breaks Through It
 
 **By Emrah Zarifoglu** · Published on [opentheorie.org](https://opentheorie.org)  
-**Quick Links:** [Read the Paper (arXiv)](https://arxiv.org/abs/XXXX.XXXXX) · [PDF on GitHub](https://github.com/zarifemrah/dualbnc/blob/main/paper/main.pdf) · [Open-Source Code (`zarifemrah/dualbnc`)](https://github.com/zarifemrah/dualbnc)
+**Quick Links:** [Read the Paper (PDF)](https://github.com/zarifemrah/dualbnc/blob/main/paper/main.pdf) · [Open-Source Code (`zarifemrah/dualbnc`)](https://github.com/zarifemrah/dualbnc) · *(arXiv preprint pending endorsement)*
 
 ---
 
@@ -115,7 +115,6 @@ Right now, the AI industry is spending billions of dollars scaling test-time com
 ---
 
 ## Read More & Reproduce Everything
-- **Full Technical Paper (arXiv):** [arxiv.org/abs/XXXX.XXXXX](https://arxiv.org/abs/XXXX.XXXXX) (complete Algorithms 1–2, Theorems 1–3, Propositions 1–4, proofs, and full ablation tables)
-- **Paper PDF (Direct):** [paper/main.pdf](https://github.com/zarifemrah/dualbnc/blob/main/paper/main.pdf)
+- **Full Technical Paper (PDF):** [paper/main.pdf](https://github.com/zarifemrah/dualbnc/blob/main/paper/main.pdf) *(complete Algorithms 1–2, Theorems 1–3, Propositions 1–4, proofs, and full ablation tables; arXiv preprint pending endorsement)*
 - **Open-Source Code & Benchmarks:** [github.com/zarifemrah/dualbnc](https://github.com/zarifemrah/dualbnc)
 - **More Writing:** [opentheorie.org](https://opentheorie.org)
