@@ -1,6 +1,6 @@
 # Why AI Reasoning Hits a Wall—and How 70 Years of Math Breaks Through It
 
-**By Emrah Zarifoglu** · Published on [opentheorie.org](https://opentheorie.org)  
+**By Emrah Zarifoglu** · Published on [openTHEORIE](http://www.opentheorie.org/2026/12/why-ai-reasoning-hits-walland-how-70.html)  
 **Quick Links:** [Read the Paper (PDF)](https://github.com/zarifemrah/dualbnc/blob/main/paper/main.pdf) · [Open-Source Code (`zarifemrah/dualbnc`)](https://github.com/zarifemrah/dualbnc) · *(arXiv preprint pending endorsement)*
 
 ---
@@ -121,4 +121,4 @@ Right now, the AI industry is spending billions of dollars scaling test-time com
 ## Read More & Reproduce Everything
 - **Full Technical Paper (PDF):** [paper/main.pdf](https://github.com/zarifemrah/dualbnc/blob/main/paper/main.pdf) *(complete Algorithms 1–2, Theorems 1–3, Propositions 1–4, proofs, and full ablation tables; arXiv preprint pending endorsement)*
 - **Open-Source Code & Benchmarks:** [github.com/zarifemrah/dualbnc](https://github.com/zarifemrah/dualbnc)
-- **More Writing:** [opentheorie.org](https://opentheorie.org)
+- **Blog Post (openTHEORIE):** [http://www.opentheorie.org/2026/12/why-ai-reasoning-hits-walland-how-70.html](http://www.opentheorie.org/2026/12/why-ai-reasoning-hits-walland-how-70.html)
