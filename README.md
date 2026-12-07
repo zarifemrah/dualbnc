@@ -1,13 +1,14 @@
 # DualBnC: Dual-Bounded Branch-and-Cut Over LLM Reasoning
 
-[![Paper (arXiv)](https://img.shields.io/badge/Paper-arXiv:XXXX.XXXXX-b31b1b.svg)](https://arxiv.org/abs/XXXX.XXXXX)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24951065.svg)](https://doi.org/10.5281/zenodo.24951065)
+[![Preprint (Zenodo)](https://img.shields.io/badge/Preprint-Zenodo-1d4ed8.svg)](https://zenodo.org/records/24951065)
 [![PDF](https://img.shields.io/badge/PDF-paper%2Fmain.pdf-blue.svg)](paper/main.pdf)
 [![Blog Post](https://img.shields.io/badge/Blog-opentheorie.org-10b981.svg)](http://www.opentheorie.org/2026/12/why-ai-reasoning-hits-walland-how-70.html)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
 
 **Official implementation, benchmarks, proofs, and reproducible experimental logs for *DualBnC: Dual-Bounded Branch-and-Cut Over LLM Reasoning*.**
 
-- **Full Technical Paper (arXiv):** [arxiv.org/abs/XXXX.XXXXX](https://arxiv.org/abs/XXXX.XXXXX) · [Direct PDF (`paper/main.pdf`)](paper/main.pdf)
+- **Full Technical Paper (Zenodo Preprint, DOI):** [10.5281/zenodo.24951065](https://doi.org/10.5281/zenodo.24951065) · [Zenodo Record](https://zenodo.org/records/24951065) · [Direct PDF (`paper/main.pdf`)](paper/main.pdf)
 - **Plain-English Blog Post:** [openTHEORIE (`DualBnC` overview)](http://www.opentheorie.org/2026/12/why-ai-reasoning-hits-walland-how-70.html) · [Markdown version (`docs/BLOG_POST.md`)](docs/BLOG_POST.md)
 - **Quick Casual Summary:** [`docs/CASUAL_EXPLAINER.md`](docs/CASUAL_EXPLAINER.md)
 
@@ -112,12 +113,13 @@ PYTHONPATH=. python experiments/plot_paper_figures.py
 If you find this work useful, please cite:
 
 ```bibtex
-@article{zarifoglu2026dualbnc,
+@misc{zarifoglu2026dualbnc,
   title={{DualBnC}: Dual-Bounded Branch-and-Cut Over {LLM} Reasoning},
   author={Zarifoglu, Emrah},
-  journal={arXiv preprint arXiv:XXXX.XXXXX},
   year={2026},
-  url={https://github.com/zarifemrah/dualbnc}
+  publisher={Zenodo},
+  doi={10.5281/zenodo.24951065},
+  url={https://doi.org/10.5281/zenodo.24951065}
 }
 ```
 
