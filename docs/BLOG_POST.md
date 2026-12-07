@@ -7,6 +7,8 @@
 
 ### The Short Version (Plain-English Summary)
 
+![Give AI a Mathematical Compass](https://raw.githubusercontent.com/zarifemrah/dualbnc/main/docs/images/blog_hero_compass.png)
+
 Today's AI models are great at reading messy real-world rules—like travel preferences, safety memos, or cloud compliance policies—but when they try to **plan or optimize** something, they mostly guess and ramble down dead ends. Imagine planning an 8-city European trip when you already found a decent itinerary for **\$1,200**. If you start checking a different first flight for **\$400**, and a friend with a calculator glances at the map and proves that *even in an idealized world*, finishing the remaining 7 cities must cost at least **\$850**, you immediately know $\$400 + \$850 = \$1,250 > \$1,200$ and close the tab—zero wasted effort, and **100% certainty** you didn't miss a better trip. **`DualBnC`** puts that exact 70-year-old Operations Research math compass *inside* an AI model's thinking loop: the AI handles the messy human rules while a sub-millisecond math solver proves unbeatable cost floors, remembers every bad combo across branches, and stops the AI from wasting compute on provably bad plans.
 
 ---
@@ -18,6 +20,8 @@ Over the past two years, the biggest breakthrough in AI hasn't just been bigger 
 If you ask a modern reasoning model to plan a complex 8- or 10-city European trip with direct-flight constraints and friend-meeting windows, or to deploy cloud workloads across clusters with tight CPU, memory, and natural-language compliance rules, it doesn't just blurt out one answer. Instead, modern AI systems use search techniques like **Best-of-$N$**, **Tree-of-Thoughts (`ToT`)**, or **Conflict-Driven Backtracking (`CORE`, `SemCDCL`)** to try many branches.
 
 Yet when you look closely at how these AI search engines spend their "thinking budget," three structural flaws appear:
+
+![Three Ways AI Searches a Problem Tree](https://raw.githubusercontent.com/zarifemrah/dualbnc/main/docs/images/blog_three_paradigms.png)
 
 1. **Guessing Instead of Proving:** Some systems use a second neural network (a *Process Reward Model* or budgeted heuristic search like `OLP`) to guess whether a partial plan looks promising. Because those guesses lack mathematical admissibility, the AI either **accidentally throws away the true best answer (false pruning)** or keeps exploring terrible dead ends.
 2. **Checking "Valid," Ignoring "Expensive":** Newer logic-guided systems (like `CORE` and `SemCDCL`) are great at catching *impossible* plans—for example, realizing two cities don't have a direct flight and learning not to repeat that mistake. But once a partial plan is *valid*, they have **no way to tell if it's already guaranteed to be too expensive**. So the AI burns thousands of tokens exploring valid-but-suboptimal plans.

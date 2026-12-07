@@ -8,6 +8,10 @@
   <a href="https://github.com/zarifemrah/dualbnc">Open-Source Code (GitHub: <code>zarifemrah/dualbnc</code>)</a>
 </p>
 
+<p style="text-align: center; margin: 18px 0;">
+  <img src="https://raw.githubusercontent.com/zarifemrah/dualbnc/main/docs/images/blog_hero_compass.png" alt="Give AI a Mathematical Compass" style="max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 6px;"/>
+</p>
+
 <div style="background: #f8fafc; border-left: 4px solid #2563eb; padding: 14px 18px; margin: 20px 0; border-radius: 4px;">
   <h3 style="margin-top: 0; color: #0f172a;">The Short Version (Plain-English Summary)</h3>
   <p style="margin-bottom: 0;">
@@ -22,6 +26,10 @@
 <p>If you ask a modern reasoning model to plan a complex 8- or 10-city European trip with direct-flight constraints and friend-meeting windows, or to deploy cloud workloads across clusters with tight CPU, memory, and natural-language compliance rules, it doesn't just blurt out one answer. Instead, modern AI systems use search techniques like <strong>Best-of-<em>N</em></strong>, <strong>Tree-of-Thoughts (<code>ToT</code>)</strong>, or <strong>Conflict-Driven Backtracking (<code>CORE</code>, <code>SemCDCL</code>)</strong> to try many branches.</p>
 
 <p>Yet when you look closely at how these AI search engines spend their "thinking budget," three structural flaws appear:</p>
+
+<p style="text-align: center; margin: 18px 0;">
+  <img src="https://raw.githubusercontent.com/zarifemrah/dualbnc/main/docs/images/blog_three_paradigms.png" alt="Three Ways AI Searches a Problem Tree" style="max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 6px;"/>
+</p>
 
 <ol>
   <li><strong>Guessing Instead of Proving:</strong> Some systems use a second neural network (a <em>Process Reward Model</em> or budgeted heuristic search like <code>OLP</code>) to guess whether a partial plan looks promising. Because those guesses lack mathematical admissibility, the AI either <strong>accidentally throws away the true best answer (false pruning)</strong> or keeps exploring terrible dead ends.</li>
